@@ -6,7 +6,7 @@ import { Sheet } from "../ui/sheet";
 import { IconPlus, IconTrophy } from "../ui/icons";
 
 type Meet = { id: string; name: string; start: string; end: string; course: "SC" | "LC"; priority: "A" | "B" | "C"; fullSend?: boolean; fullSendFrom?: string | null; venue: string | null };
-type Week = { weekStart: string; mode: "build" | "taper" | "off"; strengthReps: number; powerReps: number; waveCycle: number; source: string; label: string };
+type Week = { weekStart: string; mode: "build" | "taper" | "off"; strengthReps: number; powerReps: number; waveCycle: number; source: string; label: string; change: { day: string; mode: "build" | "taper" | "off" } | null };
 type Day = { day: string; phase: string; volumePct: number; meet: string | null };
 type Season = { today: string; waveAnchor: string; meets: Meet[]; overrides: { weekStart: string; strengthReps?: number; powerReps?: number; off?: boolean }[]; weeks: Week[]; days: Day[] };
 type Ev = { id: number; event: string; course: string; targetMs: number | null; pbMs: number | null };
@@ -59,7 +59,7 @@ export default function SeasonPage() {
 
   return (
     <div className="space-y-5">
-      <Hero eyebrow={d.weeks.find((w) => w.weekStart <= d.today && addDaysClient(w.weekStart, 6) >= d.today)?.label ?? ""} title="Season" />
+      <Hero back="/" eyebrow={d.weeks.find((w) => w.weekStart <= d.today && addDaysClient(w.weekStart, 6) >= d.today)?.label ?? ""} title="Season" />
 
       {next && (
         <section className="rise rise-1 panel-hot relative overflow-hidden p-5">
@@ -152,6 +152,11 @@ export default function SeasonPage() {
                   ) : (
                     <span className="num block text-[0.75rem] font-extrabold">
                       <span style={{ color: "var(--volt-1)" }}>S×{w.strengthReps}</span> <span className="text-[var(--color-mut)]">P×{w.powerReps}</span>
+                    </span>
+                  )}
+                  {w.change && (
+                    <span className="block text-[0.62rem] font-bold text-[var(--color-mut)]">
+                      {w.change.mode === "taper" ? "2×3" : w.change.mode === "off" ? "off" : "build"} from {fmtDay(w.change.day, { weekday: "short" })}
                     </span>
                   )}
                   {over && <span className="text-[0.6rem] font-bold uppercase tracking-wider text-[var(--color-dim)]">set</span>}

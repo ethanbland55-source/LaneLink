@@ -47,7 +47,7 @@ export default function Me() {
 
   return (
     <div className="space-y-5">
-      <Hero eyebrow={auth.me?.display_name ?? ""} title="You" right={saved ? <span className="chip mb-2" data-on="true"><IconCheck size={14} /> Saved</span> : null} />
+      <Hero back="/" eyebrow={auth.me?.display_name ?? ""} title="You" right={saved ? <span className="chip mb-2" data-on="true"><IconCheck size={14} /> Saved</span> : null} />
 
       <Card title="Body">
         <div className="grid grid-cols-2 gap-3">
@@ -70,8 +70,8 @@ export default function Me() {
       </Card>
 
       <Card title="Gym">
-        <Field label="A week that was a ×3 power week">
-          <input type="date" className="field [color-scheme:dark]" defaultValue={p.waveAnchor ?? ""} onBlur={(e) => e.target.value && save({ waveAnchor: e.target.value })} />
+        <Field label="Any day in a ×3 power week">
+          <input type="date" className="field [color-scheme:dark]" defaultValue={p.waveAnchor ?? ""} onChange={(e) => e.target.value && save({ waveAnchor: e.target.value })} />
         </Field>
       </Card>
 

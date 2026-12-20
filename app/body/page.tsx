@@ -41,7 +41,7 @@ export default function Body() {
 
   return (
     <div className="space-y-5">
-      <Hero
+      <Hero back="/"
         eyebrow="Fuel · body"
         title="Body"
         right={
@@ -300,7 +300,7 @@ function LogForm({ init, onSaved }: { init: Partial<Row>; onSaved: () => void })
       <input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => fromShot(e.target.files)} />
       {msg && <p className="text-center text-[0.8rem] font-semibold text-[var(--color-mut)]">{msg}</p>}
 
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-[1.45fr_1fr_1fr] gap-2">
         <label className="text-[0.7rem] font-bold text-[var(--color-mut)]">
           Date
           <input type="date" className="field mt-1 px-2 [color-scheme:dark]" value={f.day ?? ""} onChange={set("day")} />

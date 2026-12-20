@@ -19,10 +19,13 @@
  *    follow the S3 power wave for reps.
  *  - Core has its own reps (index 0/1/2 of coreReps). On S1 the index follows the
  *    strength block (8→0, 5→1, 3→2); on S2/S3 it follows the wave (3→0, 4→1, 5→2).
- *  - Taper (same days as the swim taper, see season.ts, full send included):
- *    14 days out down to 8 days out → every exercise 2 sets × 3 reps at 80% of
- *    recent working weight; core = 2 sets at index-0 reps.
- *    7 days out up to the meet, and on meet days → no gym at all.
+ *  - Taper (taper meets only, full send included). Counted in days to the
+ *    first meet day, because gym days float:
+ *    12 → 6 days out: every exercise 2 sets × 3 reps at 80% of recent working
+ *    weight; core = 2 sets at index-0 reps. That is one rotation (Mon/Wed/Fri
+ *    or Sun/Tue/Thu before a Thursday meet), so the last session is 6–7 days out.
+ *    5 days out up to the meet, and on meet days → no gym at all.
+ *    13+ days out is a normal build week (ideally the ×5 power week).
  *  - Weeks are explicit: WeekOverride sets a week's reps (e.g. a double 3 week:
  *    3,3,4,5) or switches it off. The wave continues forward from an overridden
  *    week and the cycle counter goes up when a 5 week is followed by a 3 week.
@@ -59,9 +62,9 @@ export const BUILD_SETS = 3;
 export const TAPER_SETS = 2;
 export const TAPER_REPS = 3;
 export const TAPER_LOAD_PCT = 80;
-export const GYM_TAPER_FROM = 14; // days out
-export const GYM_TAPER_TO = 8;
-export const GYM_OFF_FROM = 7; // 7 days out .. meet days: no gym
+export const GYM_TAPER_FROM = 12; // days out
+export const GYM_TAPER_TO = 6;
+export const GYM_OFF_FROM = 5; // 5 days out .. meet days: no gym
 export const STRENGTH_BLOCK_WEEKS = 3;
 export const ROTATION: SessionId[] = ["S1", "S2", "S3"];
 
@@ -136,6 +139,8 @@ export type GymWeek = {
   coreIdx: { S1: 0 | 1 | 2; S2: 0 | 1 | 2; S3: 0 | 1 | 2 };
   source: "default" | "override" | "taper";
   label: string;
+  /** a different mode starting part-way through the week (e.g. taper from Saturday) */
+  change: { day: string; mode: GymMode } | null;
 };
 export type GymCtx = {
   meets: Meet[];
@@ -204,7 +209,7 @@ function defaultStrengthReps(ws: string, meets: Meet[]): StrengthReps {
     if (m.end >= ws && taperEligible(m, wEnd) && (!next || m.start < next.start)) next = m;
   }
   if (!next) return 8;
-  const k = daysBetween(ws, weekStart(taperStartDay(next))) / 7; // whole weeks before the taper week
+  const k = daysBetween(ws, weekStart(addDays(next.start, -GYM_TAPER_FROM))) / 7; // whole weeks before the taper week
   if (k <= STRENGTH_BLOCK_WEEKS) return 3;
   if (k <= 2 * STRENGTH_BLOCK_WEEKS) return 5;
   return 8;
@@ -231,17 +236,21 @@ export function gymWeek(weekStartDay: string, ctx: GymCtx): GymWeek {
   const ws = weekStart(weekStartDay);
   const plan = planFor(ws, ctx);
   const modes = Array.from({ length: 7 }, (_, i) => gymMode(addDays(ws, i), ctx.meets).mode);
-  const allOff = modes.every((m) => m === "off");
-  const anyTaper = modes.includes("taper");
+  // The week is summarised by what most of its days are; a change part-way
+  // through (taper starting on the Saturday, say) is reported as `change`.
+  const count = (m: GymMode) => modes.filter((x) => x === m).length;
+  const main: GymMode = (["off", "taper", "build"] as GymMode[]).reduce((a, b) => (count(b) > count(a) ? b : a), "off");
+  const ci = modes.findIndex((m, i) => i > 0 && m !== modes[i - 1]);
+  const change = ci > 0 ? { day: addDays(ws, ci), mode: modes[ci] } : null;
   const ov = plan.override;
   const note = ov?.note ? ` (${ov.note})` : "";
   const buildIdx = { S1: strengthIdx(plan.strengthReps), S2: powerIdx(plan.powerReps), S3: powerIdx(plan.powerReps) };
-  const common = { weekStart: ws, waveCycle: plan.waveCycle };
+  const common = { weekStart: ws, waveCycle: plan.waveCycle, change };
 
-  if (allOff) {
+  if (main === "off") {
     return { ...common, mode: "off", strengthReps: plan.strengthReps, powerReps: plan.powerReps, sets: 0, loadPct: 100, coreIdx: buildIdx, source: "taper", label: `No gym — meet week${note}` };
   }
-  if (anyTaper) {
+  if (main === "taper") {
     return { ...common, mode: "taper", strengthReps: 3, powerReps: 3, sets: TAPER_SETS, loadPct: TAPER_LOAD_PCT, coreIdx: { S1: 0, S2: 0, S3: 0 }, source: "taper", label: `Taper — ${TAPER_SETS}×${TAPER_REPS} @ ${TAPER_LOAD_PCT}%${note}` };
   }
   if (ov?.off) {

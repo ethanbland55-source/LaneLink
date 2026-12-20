@@ -60,12 +60,16 @@ export async function POST(req: Request) {
                 ${n(b.min_grams) || null}, ${n(b.max_grams) || null}, ${prof.cls})`;
     }
   } else if (b.type === "recipe") {
-    const name = String(b.name ?? "").trim().slice(0, 60);
-    if (!name) return NextResponse.json({ error: "Give the meal a name." }, { status: 400 });
+    // Slots are optional (a meal with none is only used when you pick it); so is the name.
     const slots = (Array.isArray(b.slots) ? b.slots : []).filter((s: string) => (ALL_SLOTS as string[]).includes(s));
-    if (!slots.length) return NextResponse.json({ error: "Pick when you'd eat it." }, { status: 400 });
     const items = cleanItems(b.items);
     if (!items.length) return NextResponse.json({ error: "Add at least one food." }, { status: 400 });
+    let name = String(b.name ?? "").trim().slice(0, 60);
+    if (!name) {
+      const ids = items.map((i: any) => i.foodId);
+      const fs = (await sql`select id, name from foods where user_id=${who.id} and id = any(${ids})`) as any[];
+      name = ids.map((id: number) => fs.find((f) => f.id === id)?.name).filter(Boolean).join(", ").slice(0, 60) || "Meal";
+    }
     if (b.id) {
       await sql`update recipes set name=${name}, slots=${slots}, items=${JSON.stringify(items)}::jsonb, favourite=${!!b.favourite}
         where id=${Number(b.id)} and user_id=${who.id}`;

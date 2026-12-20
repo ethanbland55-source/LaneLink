@@ -126,9 +126,27 @@ export function Segmented<T extends string>({
 }
 
 /** Area page header: eyebrow, huge gradient title, optional right side. */
-export function Hero({ eyebrow, title, right, children }: { eyebrow: React.ReactNode; title: string; right?: React.ReactNode; children?: React.ReactNode }) {
+/** Back to wherever you came from inside the app; `fallback` when opened directly. */
+export function BackButton({ fallback }: { fallback: string }) {
+  return (
+    <button
+      className="hit -ml-2 mb-1 inline-flex items-center gap-0.5 rounded-full py-1 pl-1 pr-2.5 text-[0.78rem] font-bold text-[var(--color-mut)]"
+      onClick={() => {
+        const inApp = typeof document !== "undefined" && document.referrer.startsWith(location.origin);
+        if (inApp && history.length > 1) history.back();
+        else location.assign(fallback);
+      }}
+    >
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6" /></svg>
+      Back
+    </button>
+  );
+}
+
+export function Hero({ eyebrow, title, right, children, back }: { eyebrow: React.ReactNode; title: string; right?: React.ReactNode; children?: React.ReactNode; back?: string }) {
   return (
     <header className="rise pt-4 pr-28 sm:pr-32">
+      {back && <BackButton fallback={back} />}
       <div className="eyebrow">{eyebrow}</div>
       <div className="mt-1 flex items-end justify-between gap-3">
         <h1 className="display grad-text text-[3.1rem] sm:text-[4rem]">{title}</h1>

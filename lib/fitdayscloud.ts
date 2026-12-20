@@ -136,6 +136,16 @@ async function records(region: Region, clientId: string, token: string, maxPages
   return out;
 }
 
+async function analysis(region: Region, clientId: string, token: string, recordId: string): Promise<any | false | null> {
+  try {
+    const d = await call(region, "/api/app/module/weight/measureRecord/analysis", { recordId }, clientId, token);
+    if (d?.rawData && typeof d.rawData === "object") return d.rawData;
+    return d?.status === 0 ? null : false; // 0 = still being worked out: try again next sync
+  } catch {
+    return false;
+  }
+}
+
 /* ---------------- mapping ------------------------------------------ */
 
 const isNum = (v: unknown) => typeof v === "number" || (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v)));
@@ -214,6 +224,7 @@ export function toReading(row: any): Reading | null {
     if (g != null) weight = g / 1000;
   }
   if (weight != null && weight > 300) weight = weight / 100; // some backends send 7630 for 76.30
+  if (weight != null) weight = Math.round(weight * 10) / 10;
   const bf = pick(row, ["bodyFat", "bodyFatPercent", "bodyFatPct", "pbf", "bfr"]);
   const muscleKg = pick(row, ["muscleMass", "muscleMassKg", "muscleKg"]);
   const musclePct = pick(row, ["muscle", "musclePercent", "musclePct", "rom"]);
@@ -234,7 +245,23 @@ export function toReading(row: any): Reading | null {
     f[`seg_${p}_muscle_kg`] = segment(leaves, p, "muscle");
     f[`seg_${p}_fat_kg`] = segment(leaves, p, "fat");
   }
-  const weightOnly = !!row.isWeightOnly || (bf == null && pick(row, ["impedance", "imps", "adc"]) == null);
+  // The per-reading analysis (fetched separately, kept on the raw row as _analysis).
+  const an = row._analysis;
+  if (an && typeof an === "object") {
+    const comp: any[] = Array.isArray(an.composition) ? an.composition : [];
+    const c = (re: RegExp) => comp.find((x) => re.test(String(x?.name ?? "")));
+    const num = (v: unknown) => (isNum(v) ? Number(v) : null);
+    const fat = c(/body\s*fat/i), mus = c(/^muscle/i), skel = c(/skeletal/i), wat = c(/water/i), pro = c(/protein/i), min = c(/mineral|bone/i);
+    f.bf_pct ??= num(fat?.percent);
+    f.muscle_kg ??= num(mus?.valueKg);
+    if (f.skeletal_pct == null && num(skel?.valueKg) != null && weight) f.skeletal_pct = Math.round((num(skel.valueKg)! / weight) * 1000) / 10;
+    f.water_pct ??= num(wat?.percent);
+    f.protein_pct ??= num(pro?.percent);
+    f.bone_kg ??= num(min?.valueKg) ?? num(an.healthDimensions?.bone?.value);
+    f.body_age ??= num(an.healthDimensions?.bodyAge?.value);
+    f.bf_pct ??= num(an.healthDimensions?.bodyFat?.value);
+  }
+  const weightOnly = !!row.isWeightOnly || (f.bf_pct == null && pick(row, ["impedance", "imps", "adc"]) == null);
   return { recordId: String(id), at, weight, fields: f, weightOnly };
 }
 
@@ -316,17 +343,37 @@ export async function syncFitdays(userId: number, opts: { force?: boolean; histo
     return { linked: true as const, error: String(e?.message ?? e) };
   }
 
-  const readings = raw.map((r) => ({ r, x: toReading(r) })).filter((p) => p.x) as { r: any; x: Reading }[];
-  const known = new Set(
-    ((await sql`select record_id from fitdays_records where user_id=${userId}`) as any[]).map((r) => r.record_id as string),
-  );
-  const fresh = readings.filter((p) => !known.has(p.x.recordId)).sort((a, b) => +a.x.at - +b.x.at);
+  // Store new records.
+  const touched = new Set<string>();
+  for (const r of raw) {
+    const x = toReading(r);
+    if (!x) continue;
+    const ins = (await sql`insert into fitdays_records (user_id, record_id, measured_at, raw) values (${userId}, ${x.recordId}, ${x.at.toISOString()}, ${JSON.stringify(r)})
+              on conflict do nothing returning record_id`) as any[];
+    if (ins.length) touched.add(x.recordId);
+  }
+  // Fetch the analysis for any record that doesn't have it yet (newest first, capped per sync).
+  const need = (await sql`select record_id, raw from fitdays_records where user_id=${userId} and not (raw ? '_analysis')
+                          order by measured_at desc limit 60`) as any[];
+  for (const n of need) {
+    const a = await analysis(region, link.client_id, token!, n.record_id);
+    if (a === null) continue;
+    await sql`update fitdays_records set raw = raw || ${JSON.stringify({ _analysis: a })}::jsonb where user_id=${userId} and record_id=${n.record_id}`;
+    touched.add(n.record_id);
+  }
+
+  // Readings to (re)apply: anything new or newly analysed.
+  const rows = (await sql`select record_id, raw from fitdays_records where user_id=${userId} order by measured_at`) as any[];
+  const all = rows.map((r) => toReading(r.raw)).filter(Boolean) as Reading[];
+  const freshIds = touched;
+  // Ignore readings far from your usual weight (someone else on the scale).
+  const ws = all.map((x) => x.weight).filter((w): w is number => w != null).sort((a, b) => a - b);
+  const median = ws.length ? ws[Math.floor(ws.length / 2)] : null;
+  const yours = (x: Reading) => x.weight != null && x.weight >= 30 && (median == null || Math.abs(x.weight - median) / median <= 0.12);
 
   let added = 0;
-  for (const { r, x } of fresh) {
-    await sql`insert into fitdays_records (user_id, record_id, measured_at, raw) values (${userId}, ${x.recordId}, ${x.at.toISOString()}, ${JSON.stringify(r)})
-              on conflict do nothing`;
-    if (x.weight == null || x.weight < 30) continue;
+  for (const x of all) {
+    if (!freshIds.has(x.recordId) || !yours(x)) continue;
     const { day, time } = londonDayTime(x.at);
     const v = x.fields;
     const scan = !x.weightOnly && v.bf_pct != null;

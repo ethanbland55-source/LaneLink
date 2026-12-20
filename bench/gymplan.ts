@@ -32,11 +32,15 @@ const m = (d: string) => gymDay(d, ctx, "S1").mode;
 eq("11 out (Tue 03-09) taper", m("2027-03-09"), "taper");
 eq("9 out (Thu 03-11) taper", m("2027-03-11"), "taper");
 eq("8 out (Fri 03-12) taper", m("2027-03-12"), "taper");
-eq("7 out (Sat 03-13) off", m("2027-03-13"), "off");
+eq("7 out (Sat 03-13) taper", m("2027-03-13"), "taper");
+eq("6 out (Sun 03-14) taper — last gym day", m("2027-03-14"), "taper");
+eq("5 out (Mon 03-15) off", m("2027-03-15"), "off");
 eq("Tue 03-16 off", m("2027-03-16"), "off");
 eq("meet day off", m("2027-03-20"), "off");
 eq("15 out build", m("2027-03-05"), "build");
-eq("14 out taper starts", m("2027-03-06"), "taper");
+eq("14 out still build", m("2027-03-06"), "build");
+eq("13 out still build", m("2027-03-07"), "build");
+eq("12 out taper starts", m("2027-03-08"), "taper");
 eq("after the meet, build again", m("2027-03-22"), "build");
 const tp = gymDay("2027-03-09", ctx, "S1").prescription;
 eq("taper: every exercise 2 sets", tp.every((p) => p.sets === 2), true);
@@ -50,22 +54,22 @@ eq("off day has no prescription", gymDay("2027-03-16", ctx, "S2").prescription.l
 // default session from history
 eq("gymDay defaults to next session", gymDay("2027-02-02", { ...ctx, history: [{ day: "2027-01-30", session: "S2", completed: true }] }).session, "S3");
 
-// strength block counting back from the taper week (taper starts Sat 03-06, week of Mon 03-01)
+// strength block counting back from the taper week (taper starts Mon 03-08)
 const sr = (ws: string) => gymWeek(ws, ctx).strengthReps;
-eq("strength: week before taper week = 3", sr("2027-02-22"), 3);
-eq("strength: 3 weeks before = 3", sr("2027-02-08"), 3);
-eq("strength: 4 weeks before = 5", sr("2027-02-01"), 5);
-eq("strength: 6 weeks before = 5", sr("2027-01-18"), 5);
-eq("strength: 7 weeks before = 8", sr("2027-01-11"), 8);
+eq("strength: week before taper week = 3", sr("2027-03-01"), 3);
+eq("strength: 3 weeks before = 3", sr("2027-02-15"), 3);
+eq("strength: 4 weeks before = 5", sr("2027-02-08"), 5);
+eq("strength: 6 weeks before = 5", sr("2027-01-25"), 5);
+eq("strength: 7 weeks before = 8", sr("2027-01-18"), 8);
 eq("strength: no taper meet ahead = 8", gymWeek("2027-01-11", { ...ctx, meets: [] }).strengthReps, 8);
 
 // week modes
-eq("week of 03-01 is taper (overlaps window)", gymWeek("2027-03-01", ctx).mode, "taper");
+eq("week of 03-01 is build (2 weeks out is not taper)", gymWeek("2027-03-01", ctx).mode, "build");
 eq("week of 03-08 is taper", gymWeek("2027-03-08", ctx).mode, "taper");
 eq("week of 03-15 is off (all days in no-gym window)", gymWeek("2027-03-15", ctx).mode, "off");
 eq("week of 03-22 is build", gymWeek("2027-03-22", ctx).mode, "build");
 eq("taper week source", gymWeek("2027-03-08", ctx).source, "taper");
-eq("a Tue (11 out) in the mixed week still taper while week 03-08 Sat is off", [m("2027-03-09"), m("2027-03-13")], ["taper", "off"]);
+eq("taper week runs Mon–Sun before a Saturday meet", [m("2027-03-09"), m("2027-03-13")], ["taper", "taper"]);
 
 // wave
 const pw = (ws: string, c: GymCtx = ctx) => gymWeek(ws, c).powerReps;
@@ -97,7 +101,7 @@ eq("power cue", s2.find((p) => p.exerciseId === "s2-power-pullup")!.cue, "Move i
 eq("triples cue", gymDay("2027-02-16", ctx, "S1").prescription[0].cue, "Heavy triples, full reset between reps");
 
 // season
-eq("gymSeason covers weeks", gymSeason("2027-03-01", "2027-03-28", ctx).map((w) => w.mode), ["taper", "taper", "off", "build"]);
+eq("gymSeason covers weeks", gymSeason("2027-03-01", "2027-03-28", ctx).map((w) => w.mode), ["build", "taper", "off", "build"]);
 
 // full send B meet: taper from 10 out, never earlier
 const B: Meet = { id: "b", name: "Open", start: "2027-03-20", end: "2027-03-20", course: "SC", priority: "B", fullSend: true, fullSendFrom: "2027-03-10" };
@@ -107,8 +111,16 @@ eq("B meet without full send: no gym taper", gymMode("2027-03-12", [{ ...B, full
 
 // DST
 const dstA: Meet = { id: "d", name: "Spring", start: "2027-04-03", end: "2027-04-03", course: "SC", priority: "A" };
-eq("DST: 14..8 out taper across clock change", ["2027-03-20", "2027-03-26", "2027-03-27"].map((d) => gymMode(d, [dstA]).mode), ["taper", "taper", "off"]);
+eq("DST: 14 build, 12..6 taper, 5 off across clock change", ["2027-03-20", "2027-03-22", "2027-03-28", "2027-03-29"].map((d) => gymMode(d, [dstA]).mode), ["build", "taper", "taper", "off"]);
 eq("DST: 03-27 is 7 out across clock change", gymMode("2027-03-27", [dstA]).daysOut, 7);
+
+// Thursday meet (Aquatics GB style): taper starts Sat 12 out, last gym Fri 6 out
+const thu: Meet = { id: "t", name: "Champs", start: "2027-04-08", end: "2027-04-11", course: "LC", priority: "A" };
+const tctx: GymCtx = { ...ctx, meets: [thu] };
+eq("Thu meet: week before taper week is build, taper from Sat", [gymWeek("2027-03-22", tctx).mode, gymWeek("2027-03-22", tctx).change?.day], ["build", "2027-03-27"]);
+eq("Thu meet: Mon/Wed/Fri of the next week are taper", ["2027-03-29", "2027-03-31", "2027-04-02"].map((d) => gymMode(d, [thu]).mode), ["taper", "taper", "taper"]);
+eq("Thu meet: Sat 5 out onwards off", ["2027-04-03", "2027-04-07"].map((d) => gymMode(d, [thu]).mode), ["off", "off"]);
+eq("Thu meet: taper week flags the switch to off", gymWeek("2027-03-29", tctx).change, { day: "2027-04-03", mode: "off" });
 
 // suggestLoad
 const prep = (id: string, reps: number, sets = 3): Prescription => gymDay("2027-02-02", ctx, id.startsWith("s1") ? "S1" : id.startsWith("s2") ? "S2" : "S3").prescription.map((p) => ({ ...p })).find((p) => p.exerciseId === id)!;

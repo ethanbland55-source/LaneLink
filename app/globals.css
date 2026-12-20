@@ -388,3 +388,22 @@ input[type="number"] { -moz-appearance: textfield; }
 /* A grid cell may never be widened by its contents (a long word, a chip row):
    on a 375px phone that pushes the whole screen sideways. */
 .grid > * { min-width: 0; }
+
+/* iOS Safari gives date/time inputs a fixed intrinsic width that ignores
+   width:100% and pushes them (and their pill) out of the card. Flatten them. */
+input[type="date"],
+input[type="time"],
+input[type="datetime-local"] {
+  -webkit-appearance: none;
+  appearance: none;
+  min-width: 0;
+  max-width: 100%;
+  display: block;
+}
+input[type="date"]::-webkit-date-and-time-value,
+input[type="time"]::-webkit-date-and-time-value {
+  text-align: left;
+  margin: 0;
+}
+/* Chips never grow past their row; long labels truncate instead. */
+.chip { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

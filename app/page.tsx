@@ -4,12 +4,12 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Hero, MacroChips, MacroDonut, MacroLine, MiniSplit, Segmented, Spinner, addDaysClient, fmtDay, MACRO_COLOUR } from "./ui/bits";
 import { Sheet } from "./ui/sheet";
-import { IconChevron, IconEye, IconGym, IconMoon, IconPill, IconScale, IconSwim, IconTreat, IconTrophy } from "./ui/icons";
+import { IconChevron, IconEye, IconGym, IconMoon, IconClose, IconPill, IconScale, IconSwim, IconTreat, IconTrophy } from "./ui/icons";
 import type { Today } from "@/lib/lane";
 import type { DayKind, Focus, PlannedSlot, Slot } from "@/lib/day";
 import { DAY_KINDS, FOCUS } from "@/lib/day";
 
-type Lib = { recipes: { id: number; name: string; slots: Slot[] }[] };
+type Lib = { recipes: { id: number; name: string; slots: Slot[]; items: { foodId: number }[] }[]; foods: { id: number; name: string }[] };
 
 function KindIcon({ kind, size = 18 }: { kind: DayKind; size?: number }) {
   const swim = <IconSwim size={size} />;
@@ -173,19 +173,16 @@ export default function Fuel() {
             <IconChevron dir="down" size={12} />
           </button>
           {t.row.sessions.map((s, i) => (
-            <label key={i} className="chip press cursor-pointer" style={{ color: s.type === "swim" ? "var(--lane-1)" : "var(--volt-1)" }}>
+            <span key={i} className="chip" style={{ color: s.type === "swim" ? "var(--lane-1)" : "var(--volt-1)" }}>
               {s.type === "swim" ? <IconSwim size={14} /> : <IconGym size={14} />}
               {s.type === "swim" ? (t.row.sessions.filter((x) => x.type === "swim").length > 1 ? (s.slot === "am" ? "AM swim" : "PM swim") : "Swim") : "Gym"}
-              <input
-                type="time"
-                className="w-[4.6rem] bg-transparent text-[var(--color-text)] outline-none"
-                value={s.at ?? ""}
-                onChange={(e) => {
-                  const next = t.row.sessions.map((x, j) => (j === i ? { ...x, at: e.target.value || null } : x));
-                  put({ sessions: next });
-                }}
+              <TimeTap
+                value={s.at}
+                custom
+                label={s.type === "swim" ? "swim time" : "gym time"}
+                onChange={(v) => put({ sessions: t.row.sessions.map((x, j) => (j === i ? { ...x, at: v } : x)) })}
               />
-            </label>
+            </span>
           ))}
           {t.swimDay.phase !== "build" && (
             <Link href="/season" className="chip" style={{ color: "var(--lane-1)" }}>
@@ -248,7 +245,7 @@ export default function Fuel() {
           <div className="absolute bottom-6 left-[19px] top-6 w-px bg-gradient-to-b from-transparent via-white/10 to-transparent" aria-hidden />
           {rows.map((r, i) =>
             r.type === "meal" ? (
-              <MealCard key={r.key} s={r.s} i={i} onSwap={() => setSheet({ swap: r.s })} onTime={(v) => put({ times: { [r.s.slot]: v } })} />
+              <MealCard key={r.key} s={r.s} i={i} custom={!!(t.row.times as any)?.[r.s.slot]} onSwap={() => setSheet({ swap: r.s })} onTime={(v) => put({ times: { [r.s.slot]: v } })} />
             ) : (
               <SessionRow key={r.key} type={r.type} at={r.at} t={t} i={i} />
             )
@@ -314,7 +311,7 @@ export default function Fuel() {
 
 /* -------------------------------------------------------------------- */
 
-function MealCard({ s, i, onSwap, onTime }: { s: PlannedSlot; i: number; onSwap: () => void; onTime: (v: string | null) => void }) {
+function MealCard({ s, i, custom, onSwap, onTime }: { s: PlannedSlot; i: number; custom: boolean; onSwap: () => void; onTime: (v: string | null) => void }) {
   const [open, setOpen] = useState(false);
   return (
     <article className="rise relative pl-12" style={{ animationDelay: `${0.12 + i * 0.04}s` }}>
@@ -327,7 +324,7 @@ function MealCard({ s, i, onSwap, onTime }: { s: PlannedSlot; i: number; onSwap:
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <span className="eyebrow">{s.label}</span>
-              <TimeTap value={s.at} onChange={onTime} label={`${s.label} time`} />
+              <TimeTap value={s.at} custom={custom} onChange={onTime} label={`${s.label} time`} />
             </div>
             <button className="mt-0.5 block max-w-full truncate text-left text-[1.05rem] font-extrabold wide" onClick={onSwap}>
               {s.recipeName == null ? (
@@ -592,23 +589,32 @@ function TreatSheet({ t, onSave }: { t: Today; onSave: (tr: any) => Promise<void
 }
 
 function SwapSheet({ s, lib, onPick }: { s: PlannedSlot; lib: Lib | null; onPick: (id: number | null) => Promise<void> }) {
-  const options = (lib?.recipes ?? []).filter((r) => r.slots.includes(s.slot));
+  const all = lib?.recipes ?? [];
+  const here = all.filter((r) => r.slots.includes(s.slot));
+  const other = all.filter((r) => !r.slots.includes(s.slot));
+  const foodName = (id: number) => lib?.foods.find((f) => f.id === id)?.name ?? "";
+  const Option = ({ r }: { r: (typeof all)[number] }) => (
+    <button
+      className="press w-full rounded-2xl border p-3.5 text-left"
+      style={{ borderColor: r.id === s.recipeId ? "color-mix(in oklab, var(--a1) 60%, transparent)" : "var(--color-line)" }}
+      onClick={() => onPick(r.id)}
+    >
+      <div className="truncate font-extrabold">{r.name}</div>
+      <div className="truncate text-[0.72rem] text-[var(--color-dim)]">{r.items.map((i) => foodName(i.foodId)).join(" · ")}</div>
+    </button>
+  );
   return (
     <div className="space-y-2">
-      <button className="press w-full rounded-2xl border border-[var(--color-line)] p-4 text-left" onClick={() => onPick(null)} data-on={!s.pinned}>
+      <button className="press w-full rounded-2xl border border-[var(--color-line)] p-3.5 text-left" onClick={() => onPick(null)} data-on={!s.pinned}>
         <div className="font-extrabold">Let the plan pick</div>
       </button>
-      {options.map((r) => (
-        <button
-          key={r.id}
-          className="press w-full rounded-2xl border p-4 text-left"
-          style={{ borderColor: r.id === s.recipeId ? "color-mix(in oklab, var(--a1) 60%, transparent)" : "var(--color-line)" }}
-          onClick={() => onPick(r.id)}
-        >
-          <div className="font-extrabold">{r.name}</div>
-        </button>
+      {here.map((r) => (
+        <Option key={r.id} r={r} />
       ))}
-      {!options.length && <p className="text-sm text-[var(--color-mut)]">No meals for this slot yet.</p>}
+      {other.length > 0 && <div className="eyebrow pt-2">Other meals</div>}
+      {other.map((r) => (
+        <Option key={r.id} r={r} />
+      ))}
       <Link href="/meals" className="btn btn-sm mt-2 w-full">
         Add or edit meals
       </Link>
@@ -616,25 +622,30 @@ function SwapSheet({ s, lib, onPick }: { s: PlannedSlot; lib: Lib | null; onPick
   );
 }
 
-function TimeTap({ value, onChange, label }: { value: string | null; onChange: (v: string | null) => void; label: string }) {
-  const [edit, setEdit] = useState(false);
-  if (!value && !edit) {
-    return (
-      <button className="hit text-[0.68rem] font-bold text-[var(--color-dim)]" onClick={() => setEdit(true)} aria-label={`Set ${label}`}>
-        + time
-      </button>
-    );
-  }
+/** A time you can set, change or clear. `custom` = the value was set by you (clearable); otherwise it's worked out from a session. */
+function TimeTap({ value, onChange, label, custom = true }: { value: string | null; onChange: (v: string | null) => void; label: string; custom?: boolean }) {
+  // Plain text on top, the native picker invisible underneath: no clipped
+  // time boxes, and tapping still opens the iOS wheel.
   return (
-    <input
-      type="time"
-      autoFocus={edit}
-      className="num w-[4.4rem] bg-transparent text-[0.72rem] font-bold text-[var(--color-mut)] outline-none [color-scheme:dark]"
-      value={value ?? ""}
-      onChange={(e) => onChange(e.target.value || null)}
-      onBlur={() => setEdit(false)}
-      aria-label={label}
-    />
+    <span className="inline-flex shrink-0 items-center gap-1">
+      <span className="relative inline-flex">
+        <span className={`num text-[0.72rem] font-bold ${value ? (custom ? "text-[var(--color-text)]" : "text-[var(--color-dim)]") : "text-[var(--color-dim)]"}`}>
+          {value ?? "+ time"}
+        </span>
+        <input
+          type="time"
+          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          value={value ?? ""}
+          onChange={(e) => onChange(e.target.value || null)}
+          aria-label={label}
+        />
+      </span>
+      {value && custom && (
+        <button className="hit grid h-[18px] w-[18px] place-items-center rounded-full bg-white/10 text-[var(--color-mut)]" onClick={() => onChange(null)} aria-label={`Clear ${label}`}>
+          <IconClose size={9} />
+        </button>
+      )}
+    </span>
   );
 }
 

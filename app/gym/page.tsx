@@ -34,7 +34,7 @@ type State = {
   recent: { id: number; day: string; session: string; name: string; startedAt: string; endedAt: string; sets: number }[];
 };
 
-const KIND_TAG: Record<Ex["kind"], string> = { strength: "S", power: "P", plyo: "P", core: "Core" };
+const KIND_TAG: Record<Ex["kind"], string> = { strength: "Strength", power: "Power", plyo: "Power", core: "Core" };
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 export default function Gym() {
@@ -236,7 +236,7 @@ function Workout({ s, post, busy }: { s: State; post: (b: any) => Promise<void>;
           }}
         />
       )}
-      <style>{`body[data-focus="1"] .dock, body[data-focus="1"] .corner{display:none}`}</style>
+      <style>{`body[data-focus="1"] .corner{display:none}`}</style>
     </div>
   );
 }

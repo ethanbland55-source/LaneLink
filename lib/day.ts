@@ -324,8 +324,13 @@ export function dayTargets(input: Pick<DayInput, "body" | "focus" | "steer" | "k
   const neat = b.kcal * (body.neat - 1);
   const training = sessions.map((s) =>
     s.type === "swim"
-      ? { label: `Swim${s.metres ? ` · ${(s.metres / 1000).toFixed(1)} km` : ""}${s.logged ? "" : " (typical)"}`, kcal: swimKcal(body.weightKg, s) }
-      : { label: `Gym${s.session ? ` · ${s.session}` : ""}${s.logged ? "" : " (typical)"}`, kcal: gymKcal(body.weightKg, s) }
+      ? {
+          label: s.logged
+            ? `Swim · ${s.metres ? `${(s.metres / 1000).toFixed(1)} km · ` : ""}${s.minutes} min`
+            : `Swim · estimate${s.metres ? ` ${(s.metres / 1000).toFixed(1)} km` : ""} · ${s.minutes ?? DEFAULT_SWIM.minutes} min`,
+          kcal: swimKcal(body.weightKg, s),
+        }
+      : { label: `Gym${s.session ? ` · ${s.session}` : ""}${s.logged ? ` · ${s.minutes} min` : ` · estimate ${s.minutes ?? DEFAULT_GYM.minutes} min`}`, kcal: gymKcal(body.weightKg, s) }
   );
   const trainKcal = training.reduce((a, t) => a + t.kcal, 0);
   const maintenance = b.kcal + neat + trainKcal;

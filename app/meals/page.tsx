@@ -50,7 +50,7 @@ export default function Meals() {
 
   return (
     <div className="space-y-5">
-      <Hero eyebrow="Fuel · library" title="Meals" />
+      <Hero back="/" eyebrow="Fuel · library" title="Meals" />
       <div className="rise rise-1 flex items-center gap-3">
         <Segmented
           className="flex-1"
@@ -201,7 +201,7 @@ function MealForm({
 
   return (
     <div className="space-y-4">
-      <input className="field" placeholder="Meal name (e.g. Chicken & rice)" value={name} onChange={(e) => setName(e.target.value)} />
+      <input className="field" placeholder="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} />
       <div>
         <div className="eyebrow mb-2">When you'd eat it</div>
         <div className="flex flex-wrap gap-2">

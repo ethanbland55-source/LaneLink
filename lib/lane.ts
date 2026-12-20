@@ -15,7 +15,12 @@ import { parseSet } from "./swimset";
 import { addDays, weekdayOf } from "./dates";
 
 const num = (v: unknown) => (v == null || v === "" ? null : Number(v));
-export const iso = (d: unknown): string => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
+// The driver turns a SQL date into local midnight, so read it back in local parts
+// (toISOString would shift BST dates to the day before).
+export const iso = (d: unknown): string =>
+  d instanceof Date
+    ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+    : String(d).slice(0, 10);
 
 /** "Today" in the UK, rolling over at 3am so a late snack still counts to the day it belongs to. */
 export function todayKey(now = new Date()): string {
@@ -217,13 +222,13 @@ export function skeleton(kind: DayKind, prev: StoredSession[] = []): StoredSessi
   const prevGym = prev.find((s) => s.type === "gym");
   const out: StoredSession[] = [];
   if (k.swims === 2) {
-    out.push({ type: "swim", slot: "am", at: prevSwims.find((s) => s.slot === "am")?.at ?? "06:00" });
-    out.push({ type: "swim", slot: "pm", at: prevSwims.find((s) => s.slot === "pm")?.at ?? "17:00" });
+    out.push({ type: "swim", slot: "am", at: prevSwims.find((s) => s.slot === "am")?.at ?? null });
+    out.push({ type: "swim", slot: "pm", at: prevSwims.find((s) => s.slot === "pm")?.at ?? null });
   } else if (k.swims === 1) {
     const s = prevSwims[0];
-    out.push({ type: "swim", slot: s?.slot ?? "pm", at: s?.at ?? "17:00" });
+    out.push({ type: "swim", slot: s?.slot ?? "pm", at: s?.at ?? null });
   }
-  if (k.gym) out.push({ type: "gym", at: prevGym?.at ?? "15:00" });
+  if (k.gym) out.push({ type: "gym", at: prevGym?.at ?? null });
   return out;
 }
 
@@ -247,7 +252,7 @@ export async function readDayRow(userId: number, day: string): Promise<DayRow> {
      order by day desc`) as any[];
   const same = past.find((p) => weekdayOf(iso(p.day)) === wd);
   const kind = (same?.kind as DayKind) ?? "swim";
-  return { kind, sessions: skeleton(kind, (same?.sessions ?? []) as StoredSession[]), choices: {}, times: {}, treat: null, set: false };
+  return { kind, sessions: skeleton(kind, ((same?.sessions ?? []) as StoredSession[]).map((x) => ({ ...x, at: null }))), choices: {}, times: {}, treat: null, set: false };
 }
 
 export type Today = {
@@ -277,9 +282,11 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
     readDayRow(userId, day),
     listFoods(userId),
     listRecipes(userId),
-    readSwims(userId, day, day),
+    readSwims(userId, addDays(day, -28), day),
     listSupps(userId),
   ]);
+  const todaySwims = swims.filter((w) => w.day === day);
+  const pastSwims = swims.filter((w) => w.day < day);
 
   const sd = swimDay(day, meets);
   const protect = protectsFuel(sd);
@@ -304,7 +311,7 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
   // Sessions, with the logged facts dropped in where we have them.
   const sessions: Session[] = row.sessions.map((s) => {
     if (s.type === "swim") {
-      const logged = swims.find((w) => w.slot === s.slot) ?? (row.sessions.filter((x) => x.type === "swim").length === 1 ? swims[0] : undefined);
+      const logged = todaySwims.find((w) => w.slot === s.slot) ?? (row.sessions.filter((x) => x.type === "swim").length === 1 ? todaySwims[0] : undefined);
       if (logged) {
         const parsed = parseSet(logged.raw);
         return {
@@ -316,6 +323,25 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
           load: logged.load,
           zoneMetres: parsed.totals.byZone,
           logged: true,
+        };
+      }
+      // Not logged yet: estimate from your last four weeks of logged swims
+      // (same slot where possible), scaled to the taper's volume for today.
+      const pool = pastSwims.filter((w) => w.slot === s.slot).length >= 2 ? pastSwims.filter((w) => w.slot === s.slot) : pastSwims;
+      if (pool.length >= 2) {
+        const med = (xs: number[]) => xs.slice().sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+        const vol = (sd.volumePct ?? 100) / 100;
+        const zones: Partial<Record<1 | 2 | 3 | 4 | 5, number>> = {};
+        for (const w of pool) for (const [z, m] of Object.entries(parseSet(w.raw).totals.byZone)) zones[Number(z) as 1] = (zones[Number(z) as 1] ?? 0) + (m as number);
+        return {
+          type: "swim",
+          slot: s.slot,
+          at: s.at,
+          minutes: Math.max(20, Math.round(med(pool.map((w) => w.estMin || 0)) * vol)) || null,
+          metres: Math.round(med(pool.map((w) => w.distance)) * vol),
+          load: null,
+          zoneMetres: zones,
+          logged: false,
         };
       }
       return { type: "swim", slot: s.slot, at: s.at, minutes: null, metres: null, load: null, logged: false };
@@ -355,7 +381,7 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
     swimDay: sd,
     gym,
     gymToday,
-    swims,
+    swims: todaySwims,
     body,
     bfTarget: p.bfTarget,
     focusAuto: p.focusAuto,
