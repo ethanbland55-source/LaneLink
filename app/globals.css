@@ -1,470 +1,390 @@
 @import "tailwindcss";
 
+/*
+ * Lane — design system.
+ *
+ * One dark "night pool" base. Each area owns a light:
+ *   Nutrition  ember  — warm orange → coral
+ *   Swimming   lane   — cyan → blue
+ *   Gym        volt   — electric lime → green
+ *   Season     all three
+ * The body carries data-area, and every accent in the app reads --a1/--a2,
+ * so moving between areas re-lights the whole interface (the colours are
+ * registered with @property so they animate rather than snap).
+ */
+
+@property --a1 { syntax: "<color>"; inherits: true; initial-value: #ff9a3c; }
+@property --a2 { syntax: "<color>"; inherits: true; initial-value: #ff5e62; }
+
 @theme inline {
-  --color-bg: #0a0b0d;
-  --color-surface: #131519;
-  --color-raised: #1b1e24;
-  --color-line: #24282f;
-  --color-mut: #868d9b;
-  --color-accent: #c9f24d;
-  --color-protein: #5b9dff;
-  --color-carbs: #ffb13d;
-  --color-fat: #ff5d8f;
-  --color-fibre: #4fd6b8;
+  --color-ink: #05070a;
+  --color-bg: #05070a;
+  --color-surface: rgba(255, 255, 255, 0.045);
+  --color-raised: rgba(255, 255, 255, 0.075);
+  --color-line: rgba(255, 255, 255, 0.08);
+  --color-text: #f3f5f8;
+  --color-mut: #8a93a3;
+  --color-dim: #586070;
+  --color-accent: var(--a1);
+  --color-accent2: var(--a2);
+  --color-protein: #6ea8ff;
+  --color-carbs: #ffd166;
+  --color-fat: #ff6b9a;
+  --color-good: #3ddc84;
+  --color-warn: #ffb020;
+  --color-bad: #ff4d5e;
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, -apple-system, sans-serif;
 }
 
-html,
-body {
-  background: #0a0b0d;
-  color: #f2f4f7;
-  -webkit-font-smoothing: antialiased;
-  /* Without this, tapping any button or field on a phone flashes the
-     browser's own grey highlight box first — square-cornered against every
-     rounded pill in the app — before the real, deliberate tap state below
-     ever gets to render. That flash is what reads as "glitchy". */
-  -webkit-tap-highlight-color: transparent;
-}
-
-body {
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  /* A stray pixel of width anywhere used to scroll the whole page sideways on
-     a phone, which reads as the layout being broken. Anything genuinely wide
-     scrolls inside its own box instead — see .scroll-x. */
-  overflow-x: hidden;
-}
-
-/* Wide content — a table of day types, a long row of numbers — scrolls inside
-   itself rather than dragging the page with it. */
-.scroll-x {
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-x: contain;
-}
-
-/* A scrolling region inside a sheet. Without this, reaching the bottom and
-   carrying on hands the gesture to the page behind, which on iOS reads as the
-   popup having lost your finger. */
-.overscroll-contain {
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-}
-
-/* The home indicator on a modern iPhone sits over the bottom ~34px. Anything
-   anchored to the bottom of the screen has to clear it or it can't be tapped. */
-.safe-b {
-  padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
-}
-
-/* Cards are separated by fill, not by outlines — the reference decks all read
-   as solid blocks floating on near-black rather than boxed-in panels. */
-.card {
-  background: var(--color-surface);
-  border-radius: 1.25rem;
-}
-
-.sunk {
-  background: #0e1013;
-  border-radius: 0.85rem;
-}
-
-/* Display numerals. Tight, heavy, always tabular so they don't jitter. */
-.num {
-  font-weight: 800;
-  letter-spacing: -0.035em;
-  font-variant-numeric: tabular-nums;
-  line-height: 0.95;
-}
-
-/* Hero figures use proportional digits — tabular-nums makes a big standalone
-   number look loose. Tabular stays where numbers align in columns. */
-.num-hero {
-  font-weight: 800;
-  letter-spacing: -0.035em;
-  line-height: 0.95;
-}
-
-.label {
-  font-size: 0.66rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--color-mut);
-  font-weight: 600;
-}
-
-/* Sits one step ABOVE both .card and .sunk so an input always reads as an
-   input — matching either surface makes the boxes vanish into the row. */
-/* Date and time pickers draw their own icon and popup; on this dark ground they
-   need telling it's dark, or the calendar icon is black on near-black. */
-input[type="date"],
-input[type="time"] {
+:root {
+  --a1: #ff9a3c;
+  --a2: #ff5e62;
+  --a-ink: #1a0b02;
+  --ember-1: #ff9a3c;
+  --ember-2: #ff5e62;
+  --lane-1: #2ee6d6;
+  --lane-2: #2f8bff;
+  --volt-1: #d9ff3a;
+  --volt-2: #3dff8f;
+  --radius: 22px;
+  --dock-h: 84px;
   color-scheme: dark;
 }
 
-.field {
-  background: #1e222a;
-  border: 1px solid #2a2f38;
-  border-radius: 0.7rem;
-  padding: 0.6rem 0.75rem;
-  font-size: 0.95rem;
-  color: #f2f4f7;
-  outline: none;
-  transition: border-color 0.15s;
+body[data-area="nutrition"] { --a1: var(--ember-1); --a2: var(--ember-2); --a-ink: #1f0c02; }
+body[data-area="swim"]      { --a1: var(--lane-1);  --a2: var(--lane-2);  --a-ink: #021a1c; }
+body[data-area="gym"]       { --a1: var(--volt-1);  --a2: var(--volt-2);  --a-ink: #0f1a02; }
+body[data-area="season"]    { --a1: #e9edf5;        --a2: #9aa6ff;        --a-ink: #0b0d14; }
+body[data-area="setup"]     { --a1: #e9edf5;        --a2: #b8c0d0;        --a-ink: #0b0d14; }
+
+html,
+body {
+  background: var(--color-ink);
+  color: var(--color-text);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
 }
 
-/* iOS Safari zooms the whole page in when you focus an input smaller than
-   16px, and then leaves you scrolled sideways with the field off screen. It
-   is the single worst thing about using this on a phone. Every input is
-   16px on a touch screen, whatever Tailwind size class it also carries —
-   `text-xs` on a gram box is a look, not an instruction to break the page.
-   Raising the font is the fix; disabling zoom in the viewport tag would take
-   pinch-to-zoom away from everyone, which is not ours to take. */
-@media (pointer: coarse) {
-  .field,
-  input.field,
-  select.field,
-  textarea.field {
-    font-size: 16px;
-  }
-}
-.field:focus {
-  border-color: var(--color-accent);
-}
-.field:disabled {
-  opacity: 0.45;
+body {
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  transition: --a1 0.7s ease, --a2 0.7s ease;
+  min-height: 100dvh;
 }
 
-/* Title-style input: reads as text until you go near it. */
-.field-bare {
-  background: transparent;
-  border-color: transparent;
+::selection { background: color-mix(in oklab, var(--a1) 45%, transparent); }
+
+/* ---------------------------------------------------------------- */
+/* Atmosphere: the glow behind everything, tinted by the area        */
+/* ---------------------------------------------------------------- */
+
+.sky {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 60% at 50% -10%, color-mix(in oklab, var(--a1) 22%, transparent), transparent 60%),
+    radial-gradient(80% 50% at 110% 20%, color-mix(in oklab, var(--a2) 14%, transparent), transparent 60%),
+    radial-gradient(70% 40% at -10% 60%, color-mix(in oklab, var(--a1) 8%, transparent), transparent 70%),
+    var(--color-ink);
 }
-@media (hover: hover) and (pointer: fine) {
-  .field-bare:hover {
-    border-color: #2a2f38;
-  }
+.sky::after {
+  /* fine grain so the gradients never band on OLED */
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.06;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
 }
-.field-bare:focus {
-  background: #1e222a;
-  border-color: var(--color-accent);
+/* Area motifs: lane ropes for swimming, knurling for the gym, warm orbs for food. */
+body[data-area="swim"] .sky .motif {
+  position: absolute;
+  inset: -20% -10%;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0 calc(25% - 1px),
+    color-mix(in oklab, var(--lane-1) 10%, transparent) calc(25% - 1px) 25%
+  );
+  mask-image: linear-gradient(to bottom, black, transparent 70%);
+  animation: drift-x 18s ease-in-out infinite alternate;
 }
-/* No width declared on purpose — this rule sits after Tailwind's layers, so a
-   width here would beat every w-* utility. Add w-full where a field fills. */
+body[data-area="gym"] .sky .motif {
+  position: absolute;
+  inset: 0;
+  background:
+    repeating-linear-gradient(45deg, color-mix(in oklab, var(--volt-1) 5%, transparent) 0 1px, transparent 1px 9px),
+    repeating-linear-gradient(-45deg, color-mix(in oklab, var(--volt-1) 5%, transparent) 0 1px, transparent 1px 9px);
+  mask-image: radial-gradient(90% 50% at 50% 0%, black, transparent 75%);
+}
+body[data-area="nutrition"] .sky .motif {
+  position: absolute;
+  width: 70vmax;
+  height: 70vmax;
+  right: -30vmax;
+  top: -25vmax;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in oklab, var(--ember-1) 16%, transparent), transparent 65%);
+  animation: breathe 9s ease-in-out infinite alternate;
+}
+@keyframes drift-x { to { transform: translateX(4%); } }
+@keyframes breathe { to { transform: scale(1.12) translate(-4%, 6%); } }
+
+/* ---------------------------------------------------------------- */
+/* Type                                                              */
+/* ---------------------------------------------------------------- */
+
+.display {
+  font-stretch: 125%;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 0.95;
+}
+.wide { font-stretch: 115%; }
+.num {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+.eyebrow {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-mut);
+  font-stretch: 112%;
+}
+.grad-text {
+  background: linear-gradient(100deg, var(--a1), var(--a2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ---------------------------------------------------------------- */
+/* Surfaces                                                          */
+/* ---------------------------------------------------------------- */
+
+.panel {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.025));
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.panel-hot {
+  position: relative;
+  background:
+    linear-gradient(160deg, color-mix(in oklab, var(--a1) 16%, transparent), transparent 55%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02));
+  border: 1px solid color-mix(in oklab, var(--a1) 28%, transparent);
+  border-radius: var(--radius);
+}
+.glass {
+  background: rgba(14, 17, 22, 0.62);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.sunk {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 16px;
+}
+.hair { border-color: var(--color-line); }
+
+/* ---------------------------------------------------------------- */
+/* Controls                                                          */
+/* ---------------------------------------------------------------- */
 
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
+  min-height: 44px;
+  padding: 0 1.05rem;
   border-radius: 999px;
-  padding: 0.55rem 1.1rem;
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-weight: 700;
+  font-size: 0.9rem;
+  font-stretch: 108%;
   background: var(--color-raised);
-  color: #f2f4f7;
-  border: none;
-  cursor: pointer;
-  transition:
-    background 0.15s,
-    transform 0.1s;
-  white-space: nowrap;
-  /* The 300ms wait-and-see-if-this-is-a-double-tap delay some mobile
-     browsers add before honouring a tap. A button is never a zoom target. */
-  touch-action: manipulation;
+  border: 1px solid var(--color-line);
+  color: var(--color-text);
+  transition: transform 0.12s ease, background 0.2s ease, opacity 0.2s;
+  user-select: none;
 }
-/* A tap on a touchscreen briefly matches `:hover` too, so without gating
-   this to real pointers a button looks stuck "hovered" after every tap
-   until you touch something else — the other half of "glitchy on click". */
-@media (hover: hover) and (pointer: fine) {
-  .btn:hover {
-    background: #262a32;
-  }
+.btn:active { transform: scale(0.96); }
+.btn:disabled { opacity: 0.45; }
+.btn-hot {
+  background: linear-gradient(100deg, var(--a1), var(--a2));
+  color: var(--a-ink);
+  border-color: transparent;
+  box-shadow: 0 8px 28px -10px color-mix(in oklab, var(--a1) 70%, transparent);
 }
-/* The actual press feedback: instant, so it lands before the tap-highlight
-   flash it replaced would have, and it's what a tap is actually missing
-   without it — nothing acknowledges the touch until the request resolves. */
-.btn:active {
-  transform: scale(0.96);
-  background: #262a32;
-}
-.btn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-.btn:disabled:active {
-  transform: none;
-}
-/* A tap is not keyboard navigation and shouldn't draw a focus ring — only
-   draw one for someone actually tabbing through, which is what leaves a
-   button looking like it's stuck "selected" after an ordinary tap. */
-.btn:focus {
-  outline: none;
-}
-.btn:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-}
-.btn-accent {
-  background: var(--color-accent);
-  color: #10160a;
-}
-@media (hover: hover) and (pointer: fine) {
-  .btn-accent:hover {
-    background: #d6f96a;
-  }
-}
-.btn-accent:active {
-  background: #bce646;
-}
-/* A gala day: its own kind of day rather than one of the four, so it gets its
-   own look — outlined until it's on, then the whole bar lights up. */
-.btn-gala {
-  background: transparent;
-  color: var(--color-accent);
-  box-shadow: inset 0 0 0 1.5px rgba(201, 242, 77, 0.5);
-}
-@media (hover: hover) and (pointer: fine) {
-  .btn-gala:hover {
-    background: rgba(201, 242, 77, 0.08);
-  }
-}
-.btn-gala:active {
-  background: rgba(201, 242, 77, 0.14);
-}
-.btn-gala[aria-pressed="true"] {
-  background: var(--color-accent);
-  color: #10160a;
-  box-shadow: none;
-}
-.btn-quiet {
-  background: transparent;
-  color: var(--color-mut);
-}
-@media (hover: hover) and (pointer: fine) {
-  .btn-quiet:hover {
-    background: var(--color-raised);
-    color: #f2f4f7;
-  }
-}
-.btn-quiet:active {
-  background: var(--color-raised);
-  color: #f2f4f7;
-}
-.btn-sm {
-  padding: 0.35rem 0.8rem;
-  font-size: 0.8rem;
-}
+.btn-ghost { background: transparent; border-color: transparent; color: var(--color-mut); }
+.btn-sm { min-height: 34px; padding: 0 0.8rem; font-size: 0.8rem; }
+.btn-icon { width: 44px; padding: 0; }
 
-/* A range input is 16px of track, which is a fiddly thing to drag on a phone.
-   The track stays thin — the browser centres it — and the element gets a
-   thumb's worth of height to grab it by. */
-input[type="range"] {
-  height: 40px;
-  touch-action: pan-y;
+.field {
+  width: 100%;
+  min-height: 46px;
+  padding: 0.7rem 0.9rem;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--color-text);
+  font-size: 16px; /* never below 16px: iOS zooms the page on focus otherwise */
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
 }
+.field:focus {
+  border-color: color-mix(in oklab, var(--a1) 60%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--a1) 14%, transparent);
+}
+.field::placeholder { color: var(--color-dim); }
+textarea.field { line-height: 1.5; resize: vertical; }
+select.field { appearance: none; }
 
 input[type="number"]::-webkit-outer-spin-button,
-input[type="number"]::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-input[type="number"] {
-  -moz-appearance: textfield;
-}
+input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+input[type="number"] { -moz-appearance: textfield; }
 
-/* A small control still needs a thumb-sized target.
-   The visual size is the design — a 26px tick reads better in a list than a
-   44px one — but the thing you actually hit should be 44px, which is the
-   width of an adult thumb and the figure every platform guideline lands on.
-   A centred pseudo-element does that without touching layout, so nothing
-   moves and nothing else has to know. */
-.hit {
-  position: relative;
-}
-.hit::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: max(100%, 44px);
-  height: max(100%, 44px);
-  transform: translate(-50%, -50%);
-}
-
-/* Checkbox that reads at arm's length in a supermarket aisle. */
-.tick {
-  width: 1.6rem;
-  height: 1.6rem;
-  border-radius: 0.55rem;
-  border: 2px solid #333944;
+.chip {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  transition: 0.12s;
-  cursor: pointer;
-  background: #0e1013;
-  touch-action: manipulation;
-  /* See .hit — 26px to look at, 44px to hit. The rows these sit in are 40px
-     apart, so the expanded targets never reach each other. */
-  position: relative;
-}
-.tick::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 44px;
-  height: 44px;
-  transform: translate(-50%, -50%);
-}
-.tick[data-on="true"] {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  color: #10160a;
-}
-.tick:active {
-  transform: scale(0.9);
-}
-
-/* Something that needs your attention. See app/flag.tsx.
-   A quiet ground with a coloured edge, rather than the solid amber fill this
-   replaced — six filled slabs on one screen read as a fault report, and the
-   edge carries the same information at a tenth of the volume. */
-.flag {
-  display: flex;
-  gap: 0.7rem;
-  align-items: flex-start;
-  border-radius: 0.85rem;
-  padding: 0.7rem 0.9rem;
-  background: #16181d;
-  border-left: 3px solid var(--flag, var(--color-carbs));
-}
-/* Sunk cards are darker than the page, so a flag inside one has to go the
-   other way to stay visible. */
-.sunk .flag {
-  background: #1b1e24;
-}
-
-/* Rows that have been dealt with fade back rather than disappearing, so the
-   list doesn't reflow under your thumb while you're shopping. */
-.done {
-  opacity: 0.38;
-}
-.done .strike {
-  text-decoration: line-through;
-}
-
-@media print {
-  .no-print {
-    display: none !important;
-  }
-  html,
-  body {
-    background: #fff;
-    color: #000;
-  }
-  .card,
-  .sunk {
-    background: #fff;
-    border: 1px solid #ddd;
-  }
-}
-
-::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-::-webkit-scrollbar-thumb {
-  background: #24282f;
+  gap: 0.35rem;
+  height: 30px;
+  padding: 0 0.7rem;
   border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  background: var(--color-raised);
+  border: 1px solid var(--color-line);
+  color: var(--color-mut);
+  white-space: nowrap;
+}
+.chip[data-on="true"] {
+  background: color-mix(in oklab, var(--a1) 18%, transparent);
+  border-color: color-mix(in oklab, var(--a1) 45%, transparent);
+  color: var(--color-text);
 }
 
-/* The lights behind the sign-in card.
-
-   Parallax, done the cheap way. The stage sets --px and --py to how far the
-   pointer is from the middle (-0.5 to 0.5); each layer multiplies those by a
-   different distance, and that difference is the whole illusion — the near
-   light swings 60px, the far one 22px, and your eye reads the gap as depth.
-
-   The float underneath runs regardless, because there is no pointer on a
-   phone and a completely still screen looks like a screenshot. It is slow
-   enough (40s and up, and prime-ish durations so the three never resynchronise)
-   that you notice it only if you look. Transform only, so none of this leaves
-   the compositor. */
-/* The fallback lives in `var(--px, 0)`, NOT in a `--px: 0` declaration here.
-   Declaring it on .drift sets the element's own value, which shadows the one
-   inherited from the stage — the layers would sit at zero forever and the
-   parallax would be dead on arrival, silently, because a custom property that
-   resolves has no way of telling you it resolved to the wrong thing. */
-.drift {
-  will-change: transform;
-  transition: transform 400ms cubic-bezier(0.22, 1, 0.36, 1);
-  animation: float-a 43s ease-in-out infinite;
+/* Segmented control with a sliding thumb (the thumb is positioned inline). */
+.seg {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--color-line);
 }
-.drift-1 {
-  transform: translate3d(calc(var(--px, 0) * 60px), calc(var(--py, 0) * 60px), 0);
+.seg button {
+  position: relative;
+  z-index: 1;
+  height: 36px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--color-mut);
+  transition: color 0.25s;
 }
-.drift-2 {
-  transform: translate3d(calc(var(--px, 0) * -44px), calc(var(--py, 0) * -44px), 0);
-  animation-name: float-b;
-  animation-duration: 37s;
-}
-.drift-3 {
-  transform: translate3d(calc(var(--px, 0) * 22px), calc(var(--py, 0) * 26px), 0);
-  animation-name: float-c;
-  animation-duration: 53s;
+.seg button[aria-pressed="true"] { color: var(--a-ink); }
+.seg .thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border-radius: 999px;
+  background: linear-gradient(100deg, var(--a1), var(--a2));
+  transition: left 0.35s cubic-bezier(0.3, 1.3, 0.5, 1), width 0.35s;
 }
 
-/* The float is on a wrapper-free element that also carries the pointer
-   transform, so the two are composed by running the animation on `translate`
-   instead — it is a separate property and they add up rather than fight. */
-@keyframes float-a {
-  0%,
-  100% {
-    translate: 0 0;
-  }
-  50% {
-    translate: 3% -4%;
-  }
+/* ---------------------------------------------------------------- */
+/* Dock                                                              */
+/* ---------------------------------------------------------------- */
+
+.dock {
+  position: fixed;
+  left: 50%;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  gap: 6px;
+  padding: 7px;
+  border-radius: 999px;
+  box-shadow: 0 18px 50px -12px rgba(0, 0, 0, 0.8);
 }
-@keyframes float-b {
-  0%,
-  100% {
-    translate: 0 0;
-  }
-  50% {
-    translate: -4% 3%;
-  }
+.dock a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 52px;
+  padding: 0 16px;
+  border-radius: 999px;
+  color: var(--color-mut);
+  font-weight: 800;
+  font-size: 0.82rem;
+  font-stretch: 112%;
+  transition: color 0.3s, background 0.4s, padding 0.35s cubic-bezier(0.3, 1.3, 0.5, 1);
 }
-@keyframes float-c {
-  0%,
-  100% {
-    translate: 0 0;
-  }
-  50% {
-    translate: 2% 5%;
-  }
+.dock a .lbl { max-width: 0; overflow: hidden; white-space: nowrap; transition: max-width 0.4s cubic-bezier(0.3, 1.2, 0.5, 1); }
+.dock a[aria-current="page"] {
+  color: var(--a-ink);
+  background: linear-gradient(100deg, var(--a1), var(--a2));
+  padding: 0 20px 0 16px;
+  box-shadow: 0 6px 24px -6px color-mix(in oklab, var(--a1) 80%, transparent);
+}
+.dock a[aria-current="page"] .lbl { max-width: 120px; }
+
+.page { padding-bottom: calc(var(--dock-h) + 40px + env(safe-area-inset-bottom)); }
+
+/* ---------------------------------------------------------------- */
+/* Motion                                                            */
+/* ---------------------------------------------------------------- */
+
+.rise { animation: rise 0.55s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+.rise-1 { animation-delay: 0.05s; }
+.rise-2 { animation-delay: 0.1s; }
+.rise-3 { animation-delay: 0.15s; }
+.rise-4 { animation-delay: 0.2s; }
+@keyframes rise {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); filter: blur(4px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+.pop { animation: pop 0.35s cubic-bezier(0.3, 1.5, 0.5, 1) both; }
+@keyframes pop { from { transform: scale(0.9); opacity: 0; } }
+.shake { animation: shake 0.42s; }
+@keyframes shake {
+  20%, 60% { transform: translateX(-9px); }
+  40%, 80% { transform: translateX(9px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .drift {
-    animation: none;
-    transition: none;
-    transform: none;
-  }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
-/* Frosted panel. Used by the sign-in card: a pane of glass lifted off the
-   blurred field behind it, edge-lit along the top where a real one would
-   catch the light. */
-.glass {
-  background: linear-gradient(155deg, rgba(38, 43, 52, 0.72), rgba(16, 18, 22, 0.62));
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 1.35rem;
-  backdrop-filter: blur(22px) saturate(140%);
-  -webkit-backdrop-filter: blur(22px) saturate(140%);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.10) inset,
-    0 30px 60px -20px rgba(0, 0, 0, 0.75),
-    0 8px 24px -12px rgba(0, 0, 0, 0.6);
+/* ---------------------------------------------------------------- */
+/* Utilities                                                         */
+/* ---------------------------------------------------------------- */
+
+.scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; scrollbar-width: none; }
+.scroll-x::-webkit-scrollbar { display: none; }
+.safe-b { padding-bottom: max(1.25rem, env(safe-area-inset-bottom)); }
+.safe-t { padding-top: max(0.75rem, env(safe-area-inset-top)); }
+.press { transition: transform 0.12s ease; }
+.press:active { transform: scale(0.97); }
+.hit { position: relative; }
+.hit::after { content: ""; position: absolute; inset: -8px; }
+
+@media print {
+  .dock, .sky, .no-print { display: none !important; }
+  body { background: white; color: black; }
 }
+
+/* A grid cell may never be widened by its contents (a long word, a chip row):
+   on a 375px phone that pushes the whole screen sideways. */
+.grid > * { min-width: 0; }

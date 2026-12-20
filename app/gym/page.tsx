@@ -1,0 +1,401 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Hero, Spinner, fmtDay } from "../ui/bits";
+import { IconCheck, IconPlay, IconTimer } from "../ui/icons";
+import { restState, type RestWindow } from "@/lib/rest";
+import type { SessionId } from "@/lib/gymplan";
+
+type Ex = {
+  exerciseId: string;
+  name: string;
+  kind: "strength" | "power" | "plyo" | "core";
+  sets: number;
+  reps: number;
+  perSide: boolean;
+  holdSec: [number, number] | null;
+  loadPct: number;
+  rest: RestWindow;
+  cue: string;
+  loaded: boolean;
+  suggest: { weightKg: number | null; why: string };
+  last: { day: string; sets: { setNo: number; reps: number; weightKg: number | null }[] } | null;
+  done: { setNo: number; reps: number; weightKg: number | null }[];
+};
+type State = {
+  today: string;
+  session: SessionId;
+  sessionName: string;
+  mode: "build" | "taper" | "off";
+  week: { label: string; strengthReps: number; powerReps: number; waveCycle: number };
+  active: { id: number; session: string; startedAt: string } | null;
+  exercises: Ex[];
+  recovery: string | null;
+  recent: { id: number; day: string; session: string; name: string; startedAt: string; endedAt: string; sets: number }[];
+};
+
+const KIND_TAG: Record<Ex["kind"], string> = { strength: "S", power: "P", plyo: "P", core: "Core" };
+const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+export default function Gym() {
+  const [s, setS] = useState<State | null>(null);
+  const [pick, setPick] = useState<SessionId | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = (p?: SessionId | null) =>
+    fetch(`/api/gym${p ? `?session=${p}` : ""}`)
+      .then((r) => r.json())
+      .then(setS);
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function post(body: any) {
+    setBusy(true);
+    const r = await fetch("/api/gym", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    setBusy(false);
+    if (r.ok) setS(await r.json());
+  }
+
+  if (!s) return <div className="grid min-h-[60vh] place-items-center"><Spinner /></div>;
+  if (s.active) return <Workout s={s} post={post} busy={busy} />;
+
+  return (
+    <div className="space-y-5">
+      <Hero eyebrow={s.week.label} title="Gym" />
+
+      {s.mode === "off" ? (
+        <section className="rise rise-1 panel-hot p-5">
+          <div className="text-lg font-extrabold wide">No gym — meet week</div>
+        </section>
+      ) : (
+        <section className="rise rise-1 panel-hot overflow-hidden p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="eyebrow">Next up</div>
+              <div className="mt-1 flex items-baseline gap-3">
+                <span className="display grad-text text-[3.2rem]">{s.session}</span>
+                <span className="text-lg font-extrabold wide">{s.sessionName}</span>
+              </div>
+            </div>
+            {s.mode === "taper" && <span className="chip" data-on="true">Taper · 2×3 @80%</span>}
+          </div>
+
+          <div className="mt-3 flex gap-1.5">
+            {(["S1", "S2", "S3"] as SessionId[]).map((x) => (
+              <button
+                key={x}
+                className="chip"
+                data-on={x === s.session}
+                onClick={() => {
+                  setPick(x);
+                  load(x);
+                }}
+              >
+                {x}
+              </button>
+            ))}
+          </div>
+
+          {s.recovery && <p className="mt-3 text-[0.8rem] font-semibold text-[var(--color-warn)]">{s.recovery}</p>}
+
+          <ul className="mt-4 divide-y divide-white/5">
+            {s.exercises.map((e) => (
+              <li key={e.exerciseId} className="flex items-center justify-between gap-3 py-2.5">
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-bold">{e.name}</span>
+                  <span className="text-[0.7rem] font-bold text-[var(--color-dim)]">{KIND_TAG[e.kind]}</span>
+                </span>
+                <span className="num shrink-0 text-right">
+                  <span className="block text-sm font-extrabold">
+                    {e.sets} × {e.reps}
+                    {e.perSide ? "/side" : ""}
+                  </span>
+                  {e.suggest.weightKg != null && <span className="text-[0.75rem] font-bold" style={{ color: "var(--a1)" }}>{e.suggest.weightKg} kg</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+
+          <button
+            className="btn btn-hot mt-5 h-16 w-full text-lg"
+            disabled={busy}
+            onClick={() => post({ action: "start", session: pick ?? s.session })}
+            style={{ boxShadow: "0 14px 40px -10px color-mix(in oklab, var(--a1) 80%, transparent)" }}
+          >
+            <IconPlay size={22} /> Start workout
+          </button>
+        </section>
+      )}
+
+      {s.recent.length > 0 && (
+        <section className="rise rise-3">
+          <div className="eyebrow mb-2">Recent</div>
+          <div className="panel divide-y divide-white/5 px-4">
+            {s.recent.map((w) => (
+              <div key={w.id} className="flex items-center justify-between py-3">
+                <span className="text-sm font-bold">
+                  <span className="display mr-2" style={{ color: "var(--a1)" }}>
+                    {w.session}
+                  </span>
+                  {fmtDay(w.day)}
+                </span>
+                <span className="num text-[0.8rem] text-[var(--color-mut)]">
+                  {Math.round((Date.parse(w.endedAt) - Date.parse(w.startedAt)) / 60000)} min · {w.sets} set{w.sets === 1 ? "" : "s"}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* The workout                                                         */
+/* ------------------------------------------------------------------ */
+
+function useNow(ms = 1000) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(t);
+  }, [ms]);
+  return now;
+}
+
+function Workout({ s, post, busy }: { s: State; post: (b: any) => Promise<void>; busy: boolean }) {
+  const now = useNow();
+  const [rest, setRest] = useState<{ from: number; w: RestWindow; next: string } | null>(null);
+  const pendingRest = useRef<number | null>(null);
+  const elapsed = (now - Date.parse(s.active!.startedAt)) / 1000;
+  const total = s.exercises.reduce((a, e) => a + e.sets, 0);
+  const done = s.exercises.reduce((a, e) => a + e.done.length, 0);
+
+  useEffect(() => {
+    document.body.dataset.focus = "1";
+    return () => {
+      delete document.body.dataset.focus;
+    };
+  }, []);
+
+  async function logSet(e: Ex, setNo: number, weightKg: number | null, reps: number) {
+    const restSec = pendingRest.current;
+    pendingRest.current = null;
+    await post({ action: "set", workoutId: s.active!.id, exerciseId: e.exerciseId, setNo, reps, weightKg, restSec });
+    // What's next: the next set of this exercise, or the next exercise.
+    const idx = s.exercises.indexOf(e);
+    const next = setNo < e.sets ? `${e.name} · set ${setNo + 1}` : s.exercises[idx + 1] ? s.exercises[idx + 1].name : null;
+    if (next) setRest({ from: Date.now(), w: e.rest, next });
+  }
+
+  return (
+    <div className="space-y-4">
+      <header className="sticky top-0 z-20 -mx-4 px-4 pb-3 pt-3 safe-t glass sm:-mx-6 sm:px-6" style={{ borderTop: 0, borderLeft: 0, borderRight: 0 }}>
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="eyebrow">
+              {s.session} · {s.sessionName}
+            </div>
+            <div className="display num text-[2rem]">{fmt(elapsed)}</div>
+          </div>
+          <div className="text-right">
+            <div className="num text-sm font-extrabold">
+              {done}/{total}
+            </div>
+            <div className="eyebrow">sets</div>
+          </div>
+        </div>
+        <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/5">
+          <div className="h-full rounded-full" style={{ width: `${(done / Math.max(1, total)) * 100}%`, background: "linear-gradient(90deg,var(--a1),var(--a2))", transition: "width .5s" }} />
+        </div>
+      </header>
+
+      {s.exercises.map((e, i) => (
+        <ExerciseCard key={e.exerciseId} e={e} i={i} onLog={logSet} onUnlog={(n) => post({ action: "unset", workoutId: s.active!.id, exerciseId: e.exerciseId, setNo: n })} />
+      ))}
+
+      <div className="grid grid-cols-[auto_1fr] gap-2 pt-2">
+        <button className="btn h-14" onClick={() => setRest({ from: Date.now(), w: { min: 120, ideal: 180, max: 240 }, next: "" })} aria-label="Start rest timer">
+          <IconTimer />
+        </button>
+        <button className="btn btn-hot h-14 text-base" disabled={busy} onClick={() => post({ action: "end", workoutId: s.active!.id })}>
+          Finish workout
+        </button>
+      </div>
+
+      {rest && (
+        <RestOverlay
+          from={rest.from}
+          w={rest.w}
+          next={rest.next}
+          onClose={(sec) => {
+            pendingRest.current = sec;
+            setRest(null);
+          }}
+        />
+      )}
+      <style>{`body[data-focus="1"] .dock, body[data-focus="1"] .corner{display:none}`}</style>
+    </div>
+  );
+}
+
+function ExerciseCard({ e, i, onLog, onUnlog }: { e: Ex; i: number; onLog: (e: Ex, n: number, w: number | null, r: number) => Promise<void>; onUnlog: (n: number) => void }) {
+  const allDone = e.done.length >= e.sets;
+  return (
+    <article className="rise panel p-4" style={{ animationDelay: `${i * 0.04}s`, opacity: allDone ? 0.62 : 1 }}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-[1.05rem] font-extrabold wide">{e.name}</div>
+          <div className="text-[0.72rem] font-bold text-[var(--color-mut)]">
+            {e.sets} × {e.reps}
+            {e.perSide ? " per side" : ""}
+            {e.holdSec ? ` · hold ${e.holdSec[0]}–${e.holdSec[1]} s` : ""} · rest {fmt(e.rest.min)}–{fmt(e.rest.max)}
+          </div>
+        </div>
+        <span className="chip shrink-0">{KIND_TAG[e.kind]}</span>
+      </div>
+      <div className="mt-3 space-y-2">
+        <div className="grid grid-cols-[1.6rem_1fr_6.6rem_3rem] gap-2 text-center text-[0.62rem] font-bold uppercase tracking-wider text-[var(--color-dim)]">
+          <span />
+          <span>{e.loaded ? "kg" : ""}</span>
+          <span>{e.perSide ? "reps / side" : "reps"}</span>
+          <span />
+        </div>
+        {Array.from({ length: e.sets }, (_, k) => k + 1).map((n) => (
+          <SetRow key={n} e={e} n={n} onLog={onLog} onUnlog={onUnlog} />
+        ))}
+      </div>
+      {e.suggest.weightKg != null && e.done.length === 0 && <p className="mt-2 text-[0.7rem] text-[var(--color-dim)]">{e.suggest.why}</p>}
+    </article>
+  );
+}
+
+function Stepper({ value, onChange, step, unit, w = "w-full" }: { value: string; onChange: (v: string) => void; step: number; unit: string; w?: string }) {
+  const bump = (d: number) => {
+    const v = Math.max(0, Math.round(((Number(value) || 0) + d) * 10) / 10);
+    onChange(String(v));
+  };
+  return (
+    <div className={`flex h-12 items-center rounded-2xl border border-white/10 bg-black/30 ${w}`}>
+      <button className="h-full w-9 text-lg font-bold text-[var(--color-mut)]" onClick={() => bump(-step)} aria-label={`Minus ${step}`}>
+        −
+      </button>
+      <input
+        className="num w-0 min-w-0 flex-1 bg-transparent text-center text-[1.15rem] font-extrabold outline-none"
+        inputMode="decimal"
+        value={value}
+        onChange={(ev) => onChange(ev.target.value.replace(/[^\d.]/g, ""))}
+        placeholder={unit}
+        aria-label={unit}
+      />
+      <button className="h-full w-9 text-lg font-bold text-[var(--color-mut)]" onClick={() => bump(step)} aria-label={`Plus ${step}`}>
+        +
+      </button>
+    </div>
+  );
+}
+
+function SetRow({ e, n, onLog, onUnlog }: { e: Ex; n: number; onLog: (e: Ex, n: number, w: number | null, r: number) => Promise<void>; onUnlog: (n: number) => void }) {
+  const done = e.done.find((d) => d.setNo === n);
+  const prev = e.last?.sets.find((d) => d.setNo === n) ?? e.last?.sets[e.last.sets.length - 1];
+  const prevDone = e.done[e.done.length - 1];
+  const startW = done?.weightKg ?? prevDone?.weightKg ?? e.suggest.weightKg ?? prev?.weightKg ?? null;
+  const [w, setW] = useState(startW != null ? String(startW) : "");
+  const [r, setR] = useState(String(done?.reps ?? e.reps));
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!done && prevDone?.weightKg != null) setW(String(prevDone.weightKg));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prevDone?.weightKg]);
+
+  return (
+    <div>
+      <div className="grid grid-cols-[1.6rem_1fr_6.6rem_3rem] items-center gap-2">
+        <span className="display num text-center text-[var(--color-dim)]">{n}</span>
+        {e.loaded ? <Stepper value={w} onChange={setW} step={2.5} unit="kg" /> : <div className="text-center text-[0.75rem] font-bold text-[var(--color-dim)]">bodyweight</div>}
+        <Stepper value={r} onChange={setR} step={1} unit="reps" />
+        <button
+          className="grid h-12 w-12 place-items-center rounded-2xl transition"
+          disabled={saving}
+          aria-label={done ? `Undo set ${n}` : `Log set ${n}`}
+          style={done ? { background: "linear-gradient(120deg,var(--a1),var(--a2))", color: "var(--a-ink)" } : { background: "rgba(255,255,255,.07)", color: "var(--color-mut)" }}
+          onClick={async () => {
+            if (done) return onUnlog(n);
+            setSaving(true);
+            await onLog(e, n, e.loaded && w !== "" ? Number(w) : null, Number(r) || 0);
+            setSaving(false);
+          }}
+        >
+          <IconCheck size={22} />
+        </button>
+      </div>
+      {prev && (
+        <div className="num ml-[2.1rem] mt-0.5 text-[0.7rem] font-semibold text-white/30">
+          last: {prev.weightKg != null ? `${prev.weightKg} kg × ` : ""}
+          {prev.reps}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Full screen. Red until the minimum, green through the ideal window, amber once you've waited too long. Tap anywhere to go. */
+function RestOverlay({ from, w, next, onClose }: { from: number; w: RestWindow; next: string; onClose: (sec: number) => void }) {
+  const now = useNow(250);
+  const t = (now - from) / 1000;
+  const st = restState(t, w);
+  const colour = st === "short" ? "#ff4d5e" : st === "ready" ? "#3ddc84" : "#ffb020";
+  const buzzed = useRef<string>("");
+  useEffect(() => {
+    if (buzzed.current !== st) {
+      buzzed.current = st;
+      try {
+        navigator.vibrate?.(st === "ready" ? [120, 60, 120] : st === "long" ? 300 : 0);
+      } catch {}
+    }
+  }, [st]);
+  const R = 120, C = 2 * Math.PI * R;
+  const frac = Math.min(1, t / w.max);
+  const mark = (v: number) => (v / w.max) * 360 - 90;
+  return (
+    <button
+      className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-6 safe-t safe-b"
+      style={{ background: `radial-gradient(80% 60% at 50% 45%, color-mix(in oklab, ${colour} 30%, #05070a), #05070a 75%)`, transition: "background .6s" }}
+      onClick={() => onClose(Math.round(t))}
+      aria-label="End rest"
+    >
+      <div className="eyebrow" style={{ color: colour }}>
+        {st === "short" ? "Keep resting" : st === "ready" ? "Go when ready" : "Rest is getting long"}
+      </div>
+      <div className="relative grid place-items-center">
+        <svg width="290" height="290" viewBox="0 0 290 290" style={{ transform: "rotate(-90deg)" }}>
+          <circle cx="145" cy="145" r={R} fill="none" stroke="rgba(255,255,255,.07)" strokeWidth="16" />
+          <circle cx="145" cy="145" r={R} fill="none" stroke={colour} strokeWidth="16" strokeLinecap="round" strokeDasharray={`${frac * C} ${C}`} style={{ transition: "stroke-dasharray .25s linear, stroke .6s", filter: `drop-shadow(0 0 14px ${colour})` }} />
+        </svg>
+        {[w.min, w.ideal].map((v) => (
+          <span
+            key={v}
+            className="absolute h-4 w-1 rounded-full bg-white/70"
+            style={{ transform: `rotate(${mark(v) + 90}deg) translateY(-${R}px)`, transformOrigin: "center" }}
+          />
+        ))}
+        <div className="absolute text-center">
+          <div className="display num text-[4.6rem] leading-none" style={{ color: colour }}>
+            {fmt(t)}
+          </div>
+          <div className="num mt-2 text-sm font-bold text-[var(--color-mut)]">ideal {fmt(w.ideal)}</div>
+        </div>
+      </div>
+      {next && (
+        <div className="text-center">
+          <div className="eyebrow">Next</div>
+          <div className="mt-1 text-lg font-extrabold wide">{next}</div>
+        </div>
+      )}
+      <div className="text-[0.8rem] text-[var(--color-dim)]">Tap to go</div>
+    </button>
+  );
+}

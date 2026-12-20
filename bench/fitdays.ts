@@ -1,0 +1,14 @@
+import { parseFitdays } from "../lib/fitdays";
+let fails = 0;
+const eq = (n: string, a: unknown, b: unknown) => { const ok = a === b; console.log(`${ok ? "PASS" : "FAIL"}  ${n}  ${ok ? "" : `got ${a} want ${b}`}`); if (!ok) fails++; };
+const a = parseFitdays(`Weight 76.3 kg\nBMI 22.8\nBody Fat 12.1 %\nMuscle Mass 62.6kq\nBody Water 64,1%\nBone Mass 4.5 kg\nVisceral Fat 2\nSubcutaneous Fat 9.3%\nSkeletal Muscle 49.8 %\nProtein 17.4%\nBMR 1817 kcal\nBody Age 18`);
+eq("weight", a.weight_kg, 76.3); eq("bf", a.bf_pct, 12.1); eq("muscle", a.muscle_kg, 62.6); eq("water", a.water_pct, 64.1);
+eq("bone", a.bone_kg, 4.5); eq("visceral", a.visceral_fat, 2); eq("subq", a.subq_fat_pct, 9.3); eq("skeletal", a.skeletal_pct, 49.8);
+eq("protein", a.protein_pct, 17.4); eq("bmr", a.bmr_kcal, 1817); eq("age", a.body_age, 18);
+const s = parseFitdays(`Segmental Muscle\nLeft Arm 3.9kg\nRight Arm 4.0kg\nTrunk 29.1kg\nLeft Leg 10.2kg\nRight Leg 10.3kg\nSegmental Fat\nLeft Arm 0.5kg\nRight Arm 0.6kg\nTrunk 5.1kg\nLeft Leg 1.9kg\nRight Leg 1.9kg`);
+eq("seg la muscle", s.seg_la_muscle_kg, 3.9); eq("seg tr muscle", s.seg_tr_muscle_kg, 29.1); eq("seg rl muscle", s.seg_rl_muscle_kg, 10.3);
+eq("seg la fat", s.seg_la_fat_kg, 0.5); eq("seg tr fat", s.seg_tr_fat_kg, 5.1); eq("seg rl fat", s.seg_rl_fat_kg, 1.9);
+const c = parseFitdays(`Body Fat\n\n13.2\n%\nWeight\n77.3\nkg`);
+eq("label/value on separate lines bf", c.bf_pct, 13.2); eq("separate lines weight", c.weight_kg, 77.3);
+eq("nothing", Object.keys(parseFitdays("hello world")).length, 0);
+process.exit(fails ? 1 : 0);

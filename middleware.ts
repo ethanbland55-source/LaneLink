@@ -4,9 +4,10 @@ import { SESSION_COOKIE, sessionUser } from "./lib/auth";
 /**
  * Everything is behind the door except the door itself.
  *
- * The API routes are covered too, which is the half that matters: a login
- * that only hides the pages leaves `/api/meals` sitting open, and the pages
- * are just a way of looking at that.
+ * Without a live session: API calls get a 401; pages go to the lock screen if
+ * this device has been trusted before (it'll ask for the pattern), or to the
+ * sign-in page if not. The device check itself happens in /api/auth/unlock —
+ * the edge can't reach the database, and a cookie being present proves nothing.
  */
 export async function middleware(req: NextRequest) {
   const user = await sessionUser(req.cookies.get(SESSION_COOKIE)?.value);
@@ -18,23 +19,15 @@ export async function middleware(req: NextRequest) {
   }
 
   const url = req.nextUrl.clone();
-  url.pathname = "/login";
-  // Come back to where you were trying to go, not to the home page.
+  url.pathname = req.cookies.get("lane_device")?.value ? "/unlock" : "/login";
   url.search = pathname === "/" ? "" : `?next=${encodeURIComponent(pathname)}`;
   return NextResponse.redirect(url);
 }
 
 export const config = {
   matcher: [
-    /*
-     * Everything except the sign-in page, the route that signs you in, the
-     * build-version check, and Next's own static assets — which have to stay
-     * reachable or the sign-in page has no stylesheet to render itself with.
-     *
-     * `api/version` is open because a stale sign-in page needs to find out it
-     * is stale, and it has no session to check with. It reports a build id and
-     * nothing else.
-     */
-    "/((?!login|api/auth|api/version|_next/static|_next/image|favicon.ico).*)",
+    // Open: the sign-in and unlock pages, the auth routes, the Shortcut's
+    // token-checked ingest route, the version check, and static assets.
+    "/((?!login|unlock|api/auth|api/ingest|api/version|_next/static|_next/image|favicon.ico|icon|apple-icon|manifest).*)",
   ],
 };

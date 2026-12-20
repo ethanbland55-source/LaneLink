@@ -35,7 +35,7 @@ let schemaReady: Promise<void> | null = null;
  * a database stamped with an older number runs the whole migration again, and
  * every statement in it is `if not exists`, so running it again is harmless.
  */
-const SCHEMA_VERSION = "2026-10-16.1-gala-max";
+const SCHEMA_VERSION = "2026-12-20.1-lane";
 
 /**
  * Creates the tables if they don't exist, adds any columns a newer version
@@ -602,6 +602,196 @@ async function createSchema() {
     insert into profile (id, energy_model, cycling)
     values (1, 'sessions', true)
     on conflict (id) do nothing`;
+
+  // ======================================================================
+  // Lane (v2): one app for food, swimming and the gym.
+  // ======================================================================
+
+  // --- Unlock: a trusted device plus a pattern ---------------------------
+  // A device is enrolled once with the password; after that it opens with
+  // the pattern. The device secret is stored hashed, so a database leak
+  // doesn't hand out working devices.
+  await sql`create table if not exists devices (
+    id          text primary key,
+    user_id     int  not null,
+    secret_hash text not null,
+    label       text not null default '',
+    created_at  timestamptz not null default now(),
+    last_seen   timestamptz,
+    fails       int  not null default 0,
+    revoked_at  timestamptz
+  )`;
+  await sql`create index if not exists devices_user_idx on devices(user_id)`;
+  await sql`alter table users add column if not exists pattern_hash text`;
+  await sql`alter table users add column if not exists pattern_salt text`;
+  await sql`alter table users add column if not exists lock_minutes int not null default 30`;
+
+  // Personal token for the iPhone Shortcut that sends scale readings in.
+  await sql`create table if not exists api_tokens (
+    id         serial primary key,
+    user_id    int  not null,
+    token_hash text not null unique,
+    label      text not null default 'Shortcut',
+    created_at timestamptz not null default now(),
+    last_used  timestamptz
+  )`;
+
+  // --- Profile additions ---------------------------------------------------
+  // focus: what the plan is prioritising right now (perform | balanced | lean),
+  // focus_auto: let the coach pick it from the scale.
+  await sql`alter table profile add column if not exists focus text not null default 'balanced'`;
+  await sql`alter table profile add column if not exists focus_auto boolean not null default true`;
+  await sql`alter table profile add column if not exists swim_week jsonb`;
+  await sql`alter table profile add column if not exists gym_schedule jsonb`;
+  await sql`alter table profile add column if not exists wave_anchor date`;
+  await sql`alter table profile add column if not exists lane_steer numeric not null default 0`;
+  await sql`alter table profile add column if not exists lane_steer_on date`;
+
+  // --- Food library: foods, and meals built from them (no fixed grams) ------
+  await sql`create table if not exists foods (
+    id          serial primary key,
+    user_id     int  not null,
+    name        text not null,
+    kcal_100    numeric not null default 0,
+    protein_100 numeric not null default 0,
+    carbs_100   numeric not null default 0,
+    fat_100     numeric not null default 0,
+    unit_grams  numeric,
+    unit_name   text,
+    min_grams   numeric,
+    max_grams   numeric,
+    food_class  text,
+    created_at  timestamptz not null default now()
+  )`;
+  await sql`create index if not exists foods_user_idx on foods(user_id)`;
+  await sql`create table if not exists recipes (
+    id         serial primary key,
+    user_id    int  not null,
+    name       text not null,
+    slots      text[] not null default '{}',
+    items      jsonb not null default '[]'::jsonb,
+    favourite  boolean not null default false,
+    sort_order int not null default 0,
+    created_at timestamptz not null default now()
+  )`;
+  await sql`create index if not exists recipes_user_idx on recipes(user_id)`;
+
+  // --- The day: what kind of day it is, and what was chosen ----------------
+  await sql`create table if not exists day_plans (
+    user_id    int  not null,
+    day        date not null,
+    kind       text not null,
+    sessions   jsonb not null default '[]'::jsonb,
+    choices    jsonb not null default '{}'::jsonb,
+    times      jsonb not null default '{}'::jsonb,
+    treat      jsonb,
+    updated_at timestamptz not null default now(),
+    primary key (user_id, day)
+  )`;
+
+  // --- Swimming -------------------------------------------------------------
+  await sql`create table if not exists swim_sessions (
+    id         serial primary key,
+    user_id    int  not null,
+    day        date not null,
+    slot       text not null default 'pm',
+    title      text not null default '',
+    raw        text not null default '',
+    distance_m int  not null default 0,
+    load       numeric not null default 0,
+    est_min    numeric not null default 0,
+    rpe        int,
+    source     text not null default 'text',
+    at_time    text,
+    created_at timestamptz not null default now()
+  )`;
+  await sql`create index if not exists swim_sessions_user_idx on swim_sessions(user_id, day)`;
+  await sql`create table if not exists meets (
+    id             serial primary key,
+    user_id        int  not null,
+    name           text not null,
+    start_day      date not null,
+    end_day        date not null,
+    course         text not null default 'LC',
+    priority       text not null default 'B',
+    full_send      boolean not null default false,
+    full_send_from date,
+    venue          text,
+    created_at     timestamptz not null default now()
+  )`;
+  await sql`create index if not exists meets_user_idx on meets(user_id, start_day)`;
+  await sql`create table if not exists swim_events (
+    id         serial primary key,
+    user_id    int  not null,
+    event      text not null,
+    course     text not null default 'LC',
+    target_ms  int,
+    sort_order int not null default 0
+  )`;
+  await sql`create table if not exists swim_results (
+    id         serial primary key,
+    user_id    int  not null,
+    meet_id    int,
+    event_id   int  not null,
+    day        date not null,
+    time_ms    int  not null,
+    round      text,
+    created_at timestamptz not null default now()
+  )`;
+  await sql`create index if not exists swim_results_user_idx on swim_results(user_id, event_id)`;
+
+  // --- Gym ------------------------------------------------------------------
+  await sql`create table if not exists gym_exercises (
+    id         serial primary key,
+    user_id    int  not null,
+    session    text not null,
+    name       text not null,
+    kind       text not null,
+    sort_order int  not null default 0,
+    per_side   boolean not null default false,
+    hold_sec   int[],
+    core_reps  int[],
+    loaded     boolean not null default true,
+    archived   boolean not null default false
+  )`;
+  await sql`create index if not exists gym_exercises_user_idx on gym_exercises(user_id, session)`;
+  // A workout is started and ended by a button, not scheduled to a weekday:
+  // the session is whichever comes next in the S1 → S2 → S3 rotation.
+  await sql`create table if not exists gym_workouts (
+    id         serial primary key,
+    user_id    int  not null,
+    day        date not null,
+    session    text not null,
+    mode       text not null default 'build',
+    started_at timestamptz not null default now(),
+    ended_at   timestamptz,
+    notes      text
+  )`;
+  await sql`create index if not exists gym_workouts_user_idx on gym_workouts(user_id, started_at desc)`;
+  await sql`create table if not exists gym_sets (
+    id          serial primary key,
+    user_id     int  not null,
+    day         date not null,
+    session     text not null,
+    exercise_id text not null,
+    set_no      int  not null,
+    reps        int  not null,
+    weight_kg   numeric,
+    rest_sec    int,
+    workout_id  int,
+    done_at     timestamptz not null default now()
+  )`;
+  await sql`create index if not exists gym_sets_user_idx on gym_sets(user_id, exercise_id, day)`;
+  await sql`create unique index if not exists gym_sets_unique_idx on gym_sets(user_id, workout_id, exercise_id, set_no)`;
+  await sql`create table if not exists gym_weeks (
+    user_id        int  not null,
+    week_start     date not null,
+    strength_reps  int,
+    power_reps     int,
+    off            boolean not null default false,
+    note           text,
+    primary key (user_id, week_start)
+  )`;
 
   await batch.flush();
 

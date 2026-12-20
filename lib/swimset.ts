@@ -1,0 +1,510 @@
+/**
+ * swimset — parse a coach's swim set (free text) into structure, total it,
+ * estimate time and training load, and render it as text or Google-Sheets TSV.
+ * Pure: no runtime imports, deterministic, never throws. Anything it cannot
+ * understand is kept as a `note` node and a warning is added — never dropped.
+ *
+ * GRAMMAR (one line = one or more comma-separated segments; commas inside
+ * brackets do not split):
+ *   segment  := [reps "x"] distance [stroke|kind|zone words] [@interval] [r:rest] [(note)]
+ *             | reps "x" "(" segment, segment ... ")"           (nested repeat)
+ *   header   := "2x" | "2 x" | "x2" | "3 rounds:"   -> repeats the INDENTED lines under it
+ *   label    := WU | Warm up | Pre set/Pre-main | Main [set] | Kick set | Pull set |
+ *               Sprint set | CD | Cool down | Swim down | Recovery | "Anything:" (custom)
+ *               A label may carry content on the same line ("WU: 400 free, 4x50 kick").
+ *   Accepted spellings: x × * between numbers, 200m / 1k / 1km / 1.5k / 50s / 50y (all metres),
+ *   bullets (- • *), markdown bold, blank lines, "Total ..." lines (ignored on re-parse).
+ *
+ * DECISIONS
+ *  - Lines before any label go in a section called "Set".
+ *  - Intervals: @1:30, @ 1.30, @1'30, on 1:30, 1:30 TO, @55 (=55 s). Rest: r:20, r20, rest 20,
+ *    20s rest, :20 rest. Interval is tried first (it has explicit markers).
+ *  - Stroke: any two different strokes in a segment (back/breast, "odd fly, even free") => "mixed".
+ *    Kind precedence: drill > kick > pull > swim ("drill/swim" counts wholly as drill).
+ *    "pull buoy" or paddles+buoy => pull.
+ *  - Zone = the HIGHEST keyword present (sprint/max/all out 5; race pace/fast/broken/best avg 4;
+ *    threshold/hard/strong/desc/hold 3; steady/aerobic/mod/A2 2; easy/ez/recovery/loose 1).
+ *    No keyword => the section default and zoneInferred=true. Zone words are consumed from the
+ *    note; "desc ...", "best avg" and "hold" stay in the note because they carry detail.
+ *  - Time: interval x reps when an interval is given (rest is then already inside it, so it is
+ *    NOT added again); otherwise distance at zone pace (s/100m: Z1 95, Z2 85, Z3 78, Z4 72,
+ *    Z5 66; kick x1.35, drill x1.15, pull x0.98; fly/breast x1.12, back x1.05, im x1.08)
+ *    plus explicit rest x reps.
+ *  - LOAD = sum(metres x zoneWeight) / 100, weights Z1 1, Z2 2, Z3 3, Z4 5, Z5 8. Rationale:
+ *    intensity-weighted volume in the spirit of Mujika's swim-training load and Wallace's
+ *    session-RPE method — the weights rise faster than linear because physiological cost
+ *    climbs steeply above threshold. 1000 m of Z2 = 20. It is an ARBITRARY-UNIT load meant
+ *    for comparing sessions within ONE athlete, not across athletes.
+ *  - formatSet() output re-parses to identical totals: zone words are only written when the
+ *    note would not already imply the zone, and notes with commas are wrapped in brackets.
+ */
+
+export type Stroke = "free" | "back" | "breast" | "fly" | "im" | "choice" | "mixed";
+export type Kind = "swim" | "kick" | "pull" | "drill";
+export type Zone = 1 | 2 | 3 | 4 | 5;
+export type SetItem = {
+  reps: number; // as written at this level (multipliers of enclosing repeats are NOT applied)
+  distance: number; // metres per rep
+  stroke: Stroke;
+  kind: Kind;
+  zone: Zone;
+  zoneInferred: boolean;
+  intervalSec: number | null;
+  restSec: number | null;
+  equipment: string[];
+  note: string;
+  raw: string;
+};
+export type SetNode =
+  | { type: "item"; item: SetItem }
+  | { type: "repeat"; times: number; children: SetNode[]; raw: string }
+  | { type: "note"; text: string };
+export type Section = { label: string; nodes: SetNode[] };
+export type Totals = {
+  distance: number;
+  byStroke: Record<Stroke, number>;
+  byKind: Record<Kind, number>;
+  byZone: Record<Zone, number>;
+  estMinutes: number;
+  load: number;
+  hardMetres: number;
+};
+export type ParsedSet = { sections: Section[]; totals: Totals; warnings: string[] };
+
+// ---------------------------------------------------------------- constants
+
+const STROKE_WORDS: Record<string, Stroke> = {
+  free: "free", fs: "free", fc: "free", fr: "free", freestyle: "free", crawl: "free",
+  back: "back", bk: "back", bc: "back", backstroke: "back",
+  breast: "breast", br: "breast", bs: "breast", breaststroke: "breast",
+  fly: "fly", butterfly: "fly", bf: "fly",
+  im: "im", medley: "im",
+  choice: "choice", ch: "choice", any: "choice",
+  mix: "mixed", mixed: "mixed",
+};
+const KIND_WORDS: Record<string, Kind> = {
+  kick: "kick", k: "kick", pull: "pull", pb: "pull", drill: "drill", dr: "drill",
+};
+const ZONE_RES: Array<[Zone, RegExp]> = [
+  [5, /\b(sprint|max|all[- ]?out)\b/i],
+  [4, /\b(race[- ]?pace|race|fast|broken|best\s*avg)\b/i],
+  [3, /\b(threshold|t[- ]?pace|hard|strong|desc\w*|hold)\b/i],
+  [2, /\b(steady|aerobic|moderate|a2|mod)\b/i],
+  [1, /\b(easy|ez|recovery|loose)\b/i],
+];
+const ZONE_CONSUME =
+  /\b(sprint|max|all[- ]?out|race[- ]?pace|race|fast|broken|threshold|t[- ]?pace|hard|strong|steady|aerobic|moderate|a2|mod|easy|ez|recovery|loose)\b/gi;
+const ZONE_WORD: Record<Zone, string> = { 1: "easy", 2: "steady", 3: "threshold", 4: "race pace", 5: "sprint" };
+const PACE_PER_100: Record<Zone, number> = { 1: 95, 2: 85, 3: 78, 4: 72, 5: 66 };
+const KIND_MULT: Record<Kind, number> = { swim: 1, kick: 1.35, drill: 1.15, pull: 0.98 };
+const STROKE_MULT: Record<Stroke, number> = { free: 1, back: 1.05, breast: 1.12, fly: 1.12, im: 1.08, choice: 1, mixed: 1 };
+const ZONE_WEIGHT: Record<Zone, number> = { 1: 1, 2: 2, 3: 3, 4: 5, 5: 8 };
+const SECTION_ZONE: Record<string, Zone> = {
+  "Warm-up": 1, "Cool-down": 1, Recovery: 1, "Kick set": 2, "Pull set": 2,
+  "Pre-set": 2, "Main set": 2, "Sprint set": 5,
+};
+
+// ---------------------------------------------------------------- small helpers
+
+type Line = { indent: number; text: string };
+type Ctx = { warnings: string[]; defZone: Zone };
+
+const TIME = String.raw`(\d+)(?:[:.'’](\d{2}))?`;
+const INTERVAL_RES = [
+  new RegExp(String.raw`(?:@|\bon\b)\s*${TIME}(?![\d:])`, "i"),
+];
+const INTERVAL_TO_RE = new RegExp(String.raw`${TIME}\s*TO\b`, "i");
+const REST_RES = [
+  new RegExp(String.raw`(?<![A-Za-z])r\s*[:=]?\s*${TIME}(?![\d:])`, "i"),
+  new RegExp(String.raw`\brest\s*[:=]?\s*${TIME}(?![\d:])(?:\s*s\b)?`, "i"),
+  new RegExp(String.raw`:?${TIME}\s*s?\s*rest\b`, "i"),
+];
+const LABEL_RE =
+  /^(wu|warm[\s-]*up|pre[\s-]*(?:main|set)|main(?:\s*set)?|kick\s*set|pull\s*set|sprint\s*set|cd|cool[\s-]*down|swim[\s-]*down|recovery)\b\s*[:\-–]?\s*(.*)$/i;
+const HEADER_RE = /^(?:(\d+)\s*x|x\s*(\d+)|(\d+)\s*(?:rounds?|sets?|times))\s*:?\s*$/i;
+
+function zeroByStroke(): Record<Stroke, number> {
+  return { free: 0, back: 0, breast: 0, fly: 0, im: 0, choice: 0, mixed: 0 };
+}
+function zeroByKind(): Record<Kind, number> {
+  return { swim: 0, kick: 0, pull: 0, drill: 0 };
+}
+function zeroByZone(): Record<Zone, number> {
+  return { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+}
+function emptyTotals(): Totals {
+  return { distance: 0, byStroke: zeroByStroke(), byKind: zeroByKind(), byZone: zeroByZone(), estMinutes: 0, load: 0, hardMetres: 0 };
+}
+const round1 = (n: number): number => Math.round(n * 10) / 10;
+const secs = (a: string, b: string | undefined): number => (b === undefined ? Number(a) : Number(a) * 60 + Number(b));
+const pad2 = (n: number): string => (n < 10 ? `0${n}` : String(n));
+const fmtTime = (s: number): string => `${Math.floor(s / 60)}:${pad2(s % 60)}`;
+const titleCase = (s: string): string => s.toLowerCase().replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase());
+const clean = (s: string): string => s.replace(/[\t\r\n]+/g, " ").trim();
+
+function take(s: string, re: RegExp): { s: string; m: RegExpExecArray | null } {
+  const m = re.exec(s);
+  if (!m) return { s, m: null };
+  return { s: `${s.slice(0, m.index)} ${s.slice(m.index + m[0].length)}`, m };
+}
+
+function zoneOf(text: string): Zone | null {
+  for (const [z, re] of ZONE_RES) if (re.test(text)) return z;
+  return null;
+}
+
+/** Split on top-level commas (not inside brackets). */
+function splitTop(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of s) {
+    if (ch === "(") depth++;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+    if (ch === "," && depth === 0) {
+      out.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  out.push(cur);
+  return out.map((x) => x.trim()).filter((x) => x.length > 0);
+}
+
+function matchClose(s: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < s.length; i++) {
+    if (s[i] === "(") depth++;
+    else if (s[i] === ")") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------- item parsing
+
+function parseItem(seg: string, ctx: Ctx): SetItem | null {
+  const s = seg.trim();
+  const unit = String.raw`(?:(km|k|m|y|s)(?![a-z]))?(?![\d:'’])`;
+  const mx = new RegExp(String.raw`^(\d+)\s*x\s*(\d+(?:\.\d+)?)${unit}\s*(.*)$`, "i").exec(s);
+  let reps = 1;
+  let distStr: string;
+  let u: string | undefined;
+  let tail: string;
+  if (mx) {
+    reps = Number(mx[1]);
+    distStr = mx[2];
+    u = mx[3];
+    tail = mx[4];
+  } else {
+    const m1 = new RegExp(String.raw`^(\d+(?:\.\d+)?)${unit}\s*(.*)$`, "i").exec(s);
+    if (!m1) return null;
+    distStr = m1[1];
+    u = m1[2];
+    tail = m1[3];
+  }
+  const dist = Math.round(parseFloat(distStr) * (u && u.toLowerCase().startsWith("k") ? 1000 : 1));
+  if (!(reps >= 1 && reps <= 500) || dist < 5 || dist > 20000) return null;
+
+  let t = tail;
+  const parens: string[] = [];
+  t = t.replace(/\(([^()]*)\)/g, (_m: string, g: string) => {
+    parens.push(g.trim());
+    return " ";
+  });
+  t = t.replace(/\s[—–]\s|—/g, " ").replace(/["”“]/g, " ");
+
+  // interval first (explicit markers), then rest, then "1:30 TO"
+  let intervalSec: number | null = null;
+  for (const re of INTERVAL_RES) {
+    const r = take(t, re);
+    if (r.m) {
+      intervalSec = secs(r.m[1], r.m[2]);
+      t = r.s;
+      break;
+    }
+  }
+  let restSec: number | null = null;
+  for (const re of REST_RES) {
+    const r = take(t, re);
+    if (r.m) {
+      restSec = secs(r.m[1], r.m[2]);
+      t = r.s;
+      break;
+    }
+  }
+  if (intervalSec === null) {
+    const r = take(t, INTERVAL_TO_RE);
+    if (r.m) {
+      intervalSec = secs(r.m[1], r.m[2]);
+      t = r.s;
+    }
+  }
+
+  const kz = zoneOf(`${t} ${parens.join(" ")}`);
+
+  const equipment: string[] = [];
+  const addEq = (e: string): void => {
+    if (!equipment.includes(e)) equipment.push(e);
+  };
+  t = t.replace(/\bpull\s*buoy\b/gi, () => {
+    addEq("pull buoy");
+    return " pull ";
+  });
+  t = t.replace(/\b(paddles?|fins?|snorkel|bands?|buoy)\b/gi, (w: string) => {
+    const l = w.toLowerCase();
+    addEq(l.startsWith("paddle") ? "paddles" : l.startsWith("fin") ? "fins" : l.startsWith("band") ? "band" : l === "buoy" ? "pull buoy" : "snorkel");
+    return " ";
+  });
+  t = t.replace(ZONE_CONSUME, " ");
+
+  const strokes = new Set<Stroke>();
+  const kinds = new Set<Kind>();
+  const leftover: string[] = [];
+  const classify = (tok: string, keep: boolean): void => {
+    const lc = tok.toLowerCase().replace(/[.:]+$/, "");
+    const st = STROKE_WORDS[lc];
+    const kd = KIND_WORDS[lc];
+    if (st) strokes.add(st);
+    else if (kd) kinds.add(kd);
+    else if (lc === "swim" || /^[\W_]+$/.test(tok)) return;
+    else if (keep) leftover.push(tok);
+  };
+  for (const tok of t.split(/[\s/,;]+/).filter(Boolean)) classify(tok, true);
+  for (const tok of parens.join(" ").split(/[\s/,;]+/).filter(Boolean)) classify(tok, false);
+
+  const stroke: Stroke = strokes.size === 0 ? "free" : strokes.size === 1 ? [...strokes][0] : "mixed";
+  const kind: Kind = kinds.has("drill") ? "drill" : kinds.has("kick") ? "kick" : kinds.has("pull") || equipment.includes("pull buoy") ? "pull" : "swim";
+  const note = [leftover.join(" "), ...parens].filter((x) => x.length > 0).join("; ");
+
+  return {
+    reps, distance: dist, stroke, kind,
+    zone: kz ?? ctx.defZone, zoneInferred: kz === null,
+    intervalSec, restSec, equipment, note, raw: s,
+  };
+}
+
+function matchRepeat(s: string): { times: number; inner: string } | null {
+  const a = /^(\d+)\s*x\s*\(/i.exec(s);
+  if (a) {
+    const open = a[0].length - 1;
+    if (matchClose(s, open) === s.length - 1) return { times: Number(a[1]), inner: s.slice(open + 1, -1) };
+  }
+  const b = /^\((.*)\)\s*x\s*(\d+)$/i.exec(s);
+  if (b && matchClose(s, 0) === s.lastIndexOf(")")) return { times: Number(b[2]), inner: b[1] };
+  return null;
+}
+
+function parseSegment(seg: string, ctx: Ctx): SetNode[] {
+  const s = seg.trim();
+  if (!s) return [];
+  const rep = matchRepeat(s);
+  if (rep && rep.times >= 1 && rep.times <= 500) {
+    const children = splitTop(rep.inner).flatMap((x) => parseSegment(x, ctx));
+    return [{ type: "repeat", times: rep.times, children, raw: s }];
+  }
+  const item = parseItem(s, ctx);
+  if (item) return [{ type: "item", item }];
+  ctx.warnings.push(`Could not parse "${clean(s)}" — kept as a note`);
+  return [{ type: "note", text: s }];
+}
+
+// ---------------------------------------------------------------- line / section parsing
+
+function normLabel(raw: string): string {
+  const k = raw.toLowerCase().replace(/[\s-]+/g, "");
+  if (k === "wu" || k === "warmup") return "Warm-up";
+  if (k.startsWith("pre")) return "Pre-set";
+  if (k === "main" || k === "mainset") return "Main set";
+  if (k === "kickset") return "Kick set";
+  if (k === "pullset") return "Pull set";
+  if (k === "sprintset") return "Sprint set";
+  if (k === "cd" || k === "cooldown" || k === "swimdown") return "Cool-down";
+  return "Recovery";
+}
+
+function matchLabel(t: string): { label: string; rest: string } | null {
+  const m = LABEL_RE.exec(t);
+  if (m) return { label: normLabel(m[1]), rest: m[2].trim() };
+  const c = /^([^\d:]{2,40}):$/.exec(t);
+  if (c && c[1].trim()) return { label: titleCase(c[1].trim()), rest: "" };
+  return null;
+}
+
+function prepLines(text: string): Line[] {
+  const out: Line[] = [];
+  for (const rawLine of text.replace(/\r/g, "").split("\n")) {
+    const withSpaces = rawLine.replace(/\u00a0/g, " ").replace(/\t/g, "    ");
+    const indent = withSpaces.length - withSpaces.trimStart().length;
+    let t = withSpaces.trim().replace(/\*\*|__|`/g, "").replace(/^#+\s*/, "");
+    t = t.replace(/^[-•*–]\s*/, "").trim();
+    t = t.replace(/[×✕✖]/g, "x").replace(/(?<=\d)\s*\*\s*(?=\d)/g, "x").replace(/’/g, "'");
+    if (t) out.push({ indent, text: t });
+  }
+  return out;
+}
+
+function parseLines(lines: Line[], ctx: Ctx, emit: (n: SetNode) => void, onLabel?: (label: string) => void): void {
+  let i = 0;
+  while (i < lines.length) {
+    const ln = lines[i];
+    const t = ln.text;
+    if (/^[-=_~.\s]*$/.test(t) || /^total\b/i.test(t)) {
+      i++;
+      continue;
+    }
+    const lab = onLabel ? matchLabel(t) : null;
+    if (lab && onLabel) {
+      onLabel(lab.label);
+      if (lab.rest) lines[i] = { indent: ln.indent, text: lab.rest };
+      else i++;
+      continue;
+    }
+    const h = HEADER_RE.exec(t);
+    if (h) {
+      const times = Number(h[1] ?? h[2] ?? h[3]);
+      let j = i + 1;
+      while (j < lines.length && lines[j].indent > ln.indent) j++;
+      const kids = lines.slice(i + 1, j);
+      const children: SetNode[] = [];
+      parseLines(kids, ctx, (n) => children.push(n));
+      if (kids.length === 0 || times < 1 || times > 500) {
+        ctx.warnings.push(`Repeat header "${t}" has nothing indented under it — kept as a note`);
+        emit({ type: "note", text: t });
+      } else emit({ type: "repeat", times, children, raw: t });
+      i = j;
+      continue;
+    }
+    for (const seg of splitTop(t)) for (const n of parseSegment(seg, ctx)) emit(n);
+    i++;
+  }
+}
+
+export function parseSet(text: string): ParsedSet {
+  const ctx: Ctx = { warnings: [], defZone: 2 };
+  const sections: Section[] = [];
+  const start = (label: string): Section => {
+    const sec: Section = { label, nodes: [] };
+    sections.push(sec);
+    ctx.defZone = SECTION_ZONE[label] ?? 2;
+    return sec;
+  };
+  let cur: Section | null = null;
+  try {
+    parseLines(
+      prepLines(typeof text === "string" ? text : ""),
+      ctx,
+      (n) => {
+        if (!cur) cur = start("Set");
+        cur.nodes.push(n);
+      },
+      (label) => {
+        cur = start(label);
+      },
+    );
+  } catch (e) {
+    ctx.warnings.push(`Parser error: ${e instanceof Error ? e.message : "unknown"}`);
+  }
+  const p: ParsedSet = { sections, totals: emptyTotals(), warnings: ctx.warnings };
+  p.totals = computeTotals(p);
+  return p;
+}
+
+// ---------------------------------------------------------------- expand + totals
+
+function walk(nodes: SetNode[], mult: number, section: string, out: Array<{ section: string; reps: number; item: SetItem }>): void {
+  for (const n of nodes) {
+    if (n.type === "item") out.push({ section, reps: mult * n.item.reps, item: n.item });
+    else if (n.type === "repeat") walk(n.children, mult * n.times, section, out);
+  }
+}
+
+export function expand(p: ParsedSet): Array<{ section: string; reps: number; item: SetItem }> {
+  const out: Array<{ section: string; reps: number; item: SetItem }> = [];
+  for (const s of p.sections) walk(s.nodes, 1, s.label, out);
+  return out;
+}
+
+function leafSeconds(reps: number, it: SetItem): number {
+  if (it.intervalSec !== null) return it.intervalSec * reps;
+  const pace = (PACE_PER_100[it.zone] * (reps * it.distance)) / 100;
+  return pace * KIND_MULT[it.kind] * STROKE_MULT[it.stroke] + (it.restSec ?? 0) * reps;
+}
+
+function computeTotals(p: ParsedSet): Totals {
+  const t = emptyTotals();
+  let sec = 0;
+  let load = 0;
+  for (const { reps, item } of expand(p)) {
+    const m = reps * item.distance;
+    t.distance += m;
+    t.byStroke[item.stroke] += m;
+    t.byKind[item.kind] += m;
+    t.byZone[item.zone] += m;
+    if (item.zone >= 3) t.hardMetres += m;
+    load += (m * ZONE_WEIGHT[item.zone]) / 100;
+    sec += leafSeconds(reps, item);
+  }
+  t.estMinutes = round1(sec / 60);
+  t.load = round1(load);
+  return t;
+}
+
+// ---------------------------------------------------------------- formatting
+
+function fmtItem(it: SetItem): string {
+  const parts: string[] = [it.reps > 1 ? `${it.reps} × ${it.distance}` : String(it.distance), it.stroke];
+  const buoy = it.equipment.includes("pull buoy");
+  if (it.kind !== "swim" && !(it.kind === "pull" && buoy)) parts.push(it.kind);
+  parts.push(...it.equipment);
+  if (it.intervalSec !== null) parts.push(`@${fmtTime(it.intervalSec)}`);
+  if (it.restSec !== null) parts.push(`r:${it.restSec}`);
+  if (!it.zoneInferred && zoneOf(it.note) !== it.zone) parts.push(ZONE_WORD[it.zone]);
+  let s = parts.join(" ");
+  if (it.note) s += ` — ${it.note.includes(",") ? `(${it.note})` : it.note}`;
+  return s;
+}
+
+function fmtNode(n: SetNode): string {
+  if (n.type === "item") return fmtItem(n.item);
+  if (n.type === "note") return n.text;
+  return `${n.times} × (${n.children.map(fmtNode).join(", ")})`;
+}
+
+export function formatSet(p: ParsedSet): string {
+  const blocks: string[] = [];
+  p.sections.forEach((s, i) => {
+    const lines: string[] = [];
+    if (!(i === 0 && s.label === "Set")) lines.push(s.label in SECTION_ZONE ? s.label : `${s.label}:`);
+    for (const n of s.nodes) lines.push(fmtNode(n));
+    blocks.push(lines.join("\n"));
+  });
+  blocks.push(`Total ${p.totals.distance.toLocaleString("en-GB")} m`);
+  return blocks.filter((b) => b.length > 0).join("\n\n");
+}
+
+// ---------------------------------------------------------------- sheets
+
+const HEADER = ["Date", "Session", "Section", "Reps", "Distance (m)", "Stroke", "Type", "Interval", "Zone", "Metres", "Notes"];
+
+export function toSheetRows(p: ParsedSet, meta?: { date?: string; session?: string }): string[][] {
+  const date = clean(meta?.date ?? "");
+  const session = clean(meta?.session ?? "");
+  const rows: string[][] = [HEADER.slice()];
+  for (const { section, reps, item } of expand(p)) {
+    const notes = [item.note, item.restSec !== null ? `rest ${item.restSec}s` : "", item.equipment.join(", ")].filter(Boolean).join("; ");
+    rows.push([
+      date, session, section, String(reps), String(item.distance), item.stroke, item.kind,
+      item.intervalSec !== null ? fmtTime(item.intervalSec) : "", String(item.zone),
+      String(reps * item.distance), notes,
+    ].map(clean));
+  }
+  rows.push(HEADER.map(() => ""));
+  rows.push([date, session, "Total", "", "", "", "", "", "", String(p.totals.distance), `est ${p.totals.estMinutes} min; load ${p.totals.load}`].map(clean));
+  return rows;
+}
+
+export function toTSV(p: ParsedSet, meta?: { date?: string; session?: string }): string {
+  return toSheetRows(p, meta).map((r) => r.join("\t")).join("\n");
+}

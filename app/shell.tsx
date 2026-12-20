@@ -1,22 +1,42 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Nav } from "./nav";
+import { useEffect } from "react";
 import { Lock } from "./lock";
 import { Fresh } from "./fresh";
+import { IconCalendar, IconFuel, IconGym, IconSwim, IconUser } from "./ui/icons";
+
+export type Area = "nutrition" | "swim" | "gym" | "season" | "setup";
+
+export function areaOf(path: string): Area {
+  if (path.startsWith("/swim")) return "swim";
+  if (path.startsWith("/gym")) return "gym";
+  if (path.startsWith("/season")) return "season";
+  if (path.startsWith("/me")) return "setup";
+  return "nutrition";
+}
+
+const DOCK = [
+  { href: "/", area: "nutrition" as Area, label: "Fuel", Icon: IconFuel },
+  { href: "/swim", area: "swim" as Area, label: "Swim", Icon: IconSwim },
+  { href: "/gym", area: "gym" as Area, label: "Gym", Icon: IconGym },
+];
 
 /**
- * The app chrome, or none of it.
- *
- * The sign-in page is full-bleed and has nowhere to navigate to, so it gets
- * neither the tab bar nor the centred column the rest of the app sits in.
- *
- * `Fresh` sits outside that split, because a stale sign-in page is as broken
- * as any other — it posts to a route that has moved and the button looks dead.
+ * The chrome: the area light, the dock, and the two corner doors (season
+ * calendar, and you). The sign-in and lock screens are full-bleed and get none
+ * of it. The workout screen hides the dock itself (see `data-focus`).
  */
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
-  if (path === "/login") {
+  const area = areaOf(path);
+
+  useEffect(() => {
+    document.body.dataset.area = area;
+  }, [area]);
+
+  if (path === "/login" || path === "/unlock") {
     return (
       <>
         <Fresh />
@@ -29,8 +49,35 @@ export function Shell({ children }: { children: React.ReactNode }) {
     <>
       <Fresh />
       <Lock />
-      <Nav />
-      <main className="mx-auto max-w-3xl px-4 pb-24 pt-5">{children}</main>
+      <div className="corner fixed right-3 z-30 flex gap-2 safe-t" style={{ top: 0 }}>
+        <Link
+          href="/season"
+          aria-label="Season calendar"
+          aria-current={area === "season" ? "page" : undefined}
+          className="glass press mt-3 grid h-11 w-11 place-items-center rounded-full text-[var(--color-mut)] aria-[current=page]:text-white"
+        >
+          <IconCalendar size={20} />
+        </Link>
+        <Link
+          href="/me"
+          aria-label="You and settings"
+          aria-current={area === "setup" ? "page" : undefined}
+          className="glass press mt-3 grid h-11 w-11 place-items-center rounded-full text-[var(--color-mut)] aria-[current=page]:text-white"
+        >
+          <IconUser size={20} />
+        </Link>
+      </div>
+
+      <main className="page mx-auto max-w-[980px] px-4 safe-t sm:px-6">{children}</main>
+
+      <nav className="dock glass no-print" aria-label="Areas">
+        {DOCK.map(({ href, area: a, label, Icon }) => (
+          <Link key={a} href={href} aria-current={area === a ? "page" : undefined} className="press">
+            <Icon size={22} />
+            <span className="lbl">{label}</span>
+          </Link>
+        ))}
+      </nav>
     </>
   );
 }

@@ -1,0 +1,363 @@
+/**
+ * Server-side assembly: reads everything a screen needs from the database and
+ * runs the pure engines over it. Routes call these; nothing here renders.
+ */
+
+import { sql } from "./db";
+import { ensureLibrary, listFoods, listRecipes } from "./library";
+import { planDay, kindDef, DEFAULT_SWIM, DEFAULT_GYM, type Body, type DayKind, type DayPlan, type Focus, type Session, type Slot, type Treat } from "./day";
+import { coach, type CoachOut } from "./coach";
+import { isScan, trendLine, type WeighIn } from "./trend";
+import { SEGMENT_KEYS, EXTRA_KEYS } from "./scan";
+import { swimDay, type Meet, type SwimDay } from "./season";
+import { gymDay, nextSession, type GymDay, type SessionId, type WeekOverride } from "./gymplan";
+import { parseSet } from "./swimset";
+import { addDays, weekdayOf } from "./dates";
+
+const num = (v: unknown) => (v == null || v === "" ? null : Number(v));
+export const iso = (d: unknown): string => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
+
+/** "Today" in the UK, rolling over at 3am so a late snack still counts to the day it belongs to. */
+export function todayKey(now = new Date()): string {
+  const shifted = new Date(now.getTime() - 3 * 3600_000);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" }).format(shifted);
+}
+
+/* ------------------------------------------------------------------ */
+/* Profile & body                                                      */
+/* ------------------------------------------------------------------ */
+
+export type LaneProfile = {
+  sex: "male" | "female";
+  dob: string | null;
+  heightCm: number;
+  weightKg: number;
+  neat: number;
+  focus: Focus;
+  focusAuto: boolean;
+  bfTarget: number | null;
+  steer: number;
+  steerOn: string | null;
+  waveAnchor: string | null;
+};
+
+export async function readProfile(userId: number): Promise<LaneProfile> {
+  const rows = (await sql`select * from profile where id = ${userId}`) as any[];
+  const p = rows[0] ?? {};
+  return {
+    sex: p.sex === "female" ? "female" : "male",
+    dob: p.dob ? iso(p.dob) : null,
+    heightCm: Number(p.height_cm) || 180,
+    weightKg: Number(p.weight_kg) || 75,
+    neat: Number(p.base_activity) || 1.3,
+    focus: (["perform", "balanced", "lean"].includes(p.focus) ? p.focus : "balanced") as Focus,
+    focusAuto: p.focus_auto !== false,
+    bfTarget: num(p.bf_target_pct),
+    steer: Number(p.lane_steer) || 0,
+    steerOn: p.lane_steer_on ? iso(p.lane_steer_on) : null,
+    waveAnchor: p.wave_anchor ? iso(p.wave_anchor) : null,
+  };
+}
+
+export function ageOn(dob: string | null, day: string): number {
+  if (!dob) return 21;
+  const [y, m, d] = dob.split("-").map(Number);
+  const [ty, tm, td] = day.split("-").map(Number);
+  return ty - y - (tm < m || (tm === m && td < d) ? 1 : 0);
+}
+
+export async function readEntries(userId: number): Promise<WeighIn[]> {
+  const rows = (await sql`select * from weigh_ins where user_id = ${userId} order by day`) as any[];
+  return rows.map((r) => {
+    const e: any = {
+      day: iso(r.day),
+      weight_kg: num(r.weight_kg),
+      tag: r.tag ?? null,
+      at_time: r.at_time ?? null,
+      bf_pct: num(r.bf_pct),
+      bf_method: r.bf_method ?? null,
+    };
+    for (const k of [...EXTRA_KEYS, ...SEGMENT_KEYS]) if (k in r) e[k] = num(r[k]);
+    return e as WeighIn;
+  });
+}
+
+export function bodyFrom(p: LaneProfile, entries: WeighIn[], day: string): Body {
+  const trend = trendLine(entries.filter((e) => e.day <= day));
+  const weight = trend.length ? trend[trend.length - 1].trend : p.weightKg;
+  const scan = [...entries].filter((e) => isScan(e) && e.day <= day).pop();
+  return {
+    weightKg: Math.round(weight * 10) / 10,
+    heightCm: p.heightCm,
+    age: ageOn(p.dob, day),
+    sex: p.sex,
+    bfPct: scan?.bf_pct != null ? Number(scan.bf_pct) : null,
+    neat: p.neat,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Season                                                              */
+/* ------------------------------------------------------------------ */
+
+export function toMeet(r: any): Meet & { venue: string | null } {
+  return {
+    id: String(r.id),
+    name: String(r.name),
+    start: iso(r.start_day),
+    end: iso(r.end_day),
+    course: r.course === "SC" ? "SC" : "LC",
+    priority: (["A", "B", "C"].includes(r.priority) ? r.priority : "B") as Meet["priority"],
+    fullSend: !!r.full_send,
+    fullSendFrom: r.full_send_from ? iso(r.full_send_from) : null,
+    venue: r.venue ?? null,
+  };
+}
+
+export async function readMeets(userId: number) {
+  const rows = (await sql`select * from meets where user_id = ${userId} order by start_day`) as any[];
+  return rows.map(toMeet);
+}
+
+export async function readOverrides(userId: number): Promise<WeekOverride[]> {
+  const rows = (await sql`select * from gym_weeks where user_id = ${userId} order by week_start`) as any[];
+  return rows.map((r) => ({
+    weekStart: iso(r.week_start),
+    strengthReps: (num(r.strength_reps) ?? undefined) as WeekOverride["strengthReps"],
+    powerReps: (num(r.power_reps) ?? undefined) as WeekOverride["powerReps"],
+    off: !!r.off,
+    note: r.note ?? undefined,
+  }));
+}
+
+/** The default wave anchor: the Monday of the first week the app saw you, which counts as a "3" week. */
+export function defaultAnchor(p: LaneProfile, today: string): string {
+  if (p.waveAnchor) return p.waveAnchor;
+  const d = new Date(today + "T00:00:00Z");
+  const dow = (d.getUTCDay() + 6) % 7;
+  return addDays(today, -dow);
+}
+
+export async function readGymHistory(userId: number) {
+  const rows = (await sql`
+    select id, day, session, mode, started_at, ended_at from gym_workouts
+     where user_id = ${userId} order by started_at desc limit 60`) as any[];
+  return rows.map((r) => ({
+    id: Number(r.id),
+    day: iso(r.day),
+    session: String(r.session) as SessionId,
+    mode: String(r.mode),
+    startedAt: new Date(r.started_at).toISOString(),
+    endedAt: r.ended_at ? new Date(r.ended_at).toISOString() : null,
+  }));
+}
+
+export function protectsFuel(sd: SwimDay): boolean {
+  return sd.phase === "taper75" || sd.phase === "taper50" || sd.phase === "rest" || sd.phase === "meet" || sd.phase === "recover";
+}
+
+/* ------------------------------------------------------------------ */
+/* Swims                                                               */
+/* ------------------------------------------------------------------ */
+
+export type SwimRow = {
+  id: number;
+  day: string;
+  slot: "am" | "pm";
+  title: string;
+  raw: string;
+  distance: number;
+  load: number;
+  estMin: number;
+  rpe: number | null;
+  source: string;
+  at: string | null;
+};
+
+export function toSwim(r: any): SwimRow {
+  return {
+    id: Number(r.id),
+    day: iso(r.day),
+    slot: r.slot === "am" ? "am" : "pm",
+    title: String(r.title ?? ""),
+    raw: String(r.raw ?? ""),
+    distance: Number(r.distance_m) || 0,
+    load: Number(r.load) || 0,
+    estMin: Number(r.est_min) || 0,
+    rpe: num(r.rpe),
+    source: String(r.source ?? "text"),
+    at: r.at_time ?? null,
+  };
+}
+
+export async function readSwims(userId: number, from: string, to: string): Promise<SwimRow[]> {
+  const rows = (await sql`
+    select * from swim_sessions where user_id = ${userId} and day between ${from} and ${to} order by day, slot, id`) as any[];
+  return rows.map(toSwim);
+}
+
+/* ------------------------------------------------------------------ */
+/* The day                                                             */
+/* ------------------------------------------------------------------ */
+
+export type StoredSession = { type: "swim"; slot: "am" | "pm"; at: string | null } | { type: "gym"; at: string | null };
+
+export type DayRow = {
+  kind: DayKind;
+  sessions: StoredSession[];
+  choices: Partial<Record<Slot, number | null>>;
+  times: Partial<Record<Slot, string>>;
+  treat: (Treat & { whole?: boolean }) | null;
+  set: boolean;
+};
+
+export function skeleton(kind: DayKind, prev: StoredSession[] = []): StoredSession[] {
+  const k = kindDef(kind);
+  const prevSwims = prev.filter((s): s is Extract<StoredSession, { type: "swim" }> => s.type === "swim");
+  const prevGym = prev.find((s) => s.type === "gym");
+  const out: StoredSession[] = [];
+  if (k.swims === 2) {
+    out.push({ type: "swim", slot: "am", at: prevSwims.find((s) => s.slot === "am")?.at ?? "06:00" });
+    out.push({ type: "swim", slot: "pm", at: prevSwims.find((s) => s.slot === "pm")?.at ?? "17:00" });
+  } else if (k.swims === 1) {
+    const s = prevSwims[0];
+    out.push({ type: "swim", slot: s?.slot ?? "pm", at: s?.at ?? "17:00" });
+  }
+  if (k.gym) out.push({ type: "gym", at: prevGym?.at ?? "15:00" });
+  return out;
+}
+
+export async function readDayRow(userId: number, day: string): Promise<DayRow> {
+  const rows = (await sql`select * from day_plans where user_id = ${userId} and day = ${day}`) as any[];
+  if (rows[0]) {
+    const r = rows[0];
+    return {
+      kind: r.kind as DayKind,
+      sessions: (r.sessions ?? []) as StoredSession[],
+      choices: r.choices ?? {},
+      times: r.times ?? {},
+      treat: r.treat ?? null,
+      set: true,
+    };
+  }
+  // Not set yet: guess from the same weekday in recent weeks.
+  const wd = weekdayOf(day);
+  const past = (await sql`
+    select day, kind, sessions from day_plans where user_id = ${userId} and day < ${day} and day >= ${addDays(day, -35)}
+     order by day desc`) as any[];
+  const same = past.find((p) => weekdayOf(iso(p.day)) === wd);
+  const kind = (same?.kind as DayKind) ?? "swim";
+  return { kind, sessions: skeleton(kind, (same?.sessions ?? []) as StoredSession[]), choices: {}, times: {}, treat: null, set: false };
+}
+
+export type Today = {
+  day: string;
+  row: DayRow;
+  plan: DayPlan | null;
+  coach: CoachOut;
+  swimDay: SwimDay;
+  gym: GymDay;
+  gymToday: { id: number; session: string; startedAt: string; endedAt: string | null } | null;
+  swims: SwimRow[];
+  body: Body;
+  bfTarget: number | null;
+  focusAuto: boolean;
+  focusChosen: Focus;
+  lastWeighIn: string | null;
+};
+
+export async function buildToday(userId: number, day: string): Promise<Today> {
+  await ensureLibrary(userId);
+  const [p, entries, meets, overrides, history, row, foods, recipes, swims] = await Promise.all([
+    readProfile(userId),
+    readEntries(userId),
+    readMeets(userId),
+    readOverrides(userId),
+    readGymHistory(userId),
+    readDayRow(userId, day),
+    listFoods(userId),
+    listRecipes(userId),
+    readSwims(userId, day, day),
+  ]);
+
+  const sd = swimDay(day, meets);
+  const protect = protectsFuel(sd);
+  const c = coach({
+    entries,
+    today: day,
+    focus: p.focus,
+    focusAuto: p.focusAuto,
+    bfTarget: p.bfTarget,
+    steer: p.steer,
+    steerOn: p.steerOn,
+    protect,
+  });
+  if (c.steerChanged && day === todayKey()) {
+    await sql`update profile set lane_steer = ${c.steer}, lane_steer_on = ${day} where id = ${userId}`;
+  }
+
+  const completed = history.filter((h) => h.endedAt).map((h) => ({ day: h.day, session: h.session, completed: true }));
+  const gymToday = history.find((h) => h.day === day) ?? null;
+  const gym = gymDay(day, { meets, overrides, waveAnchor: defaultAnchor(p, day), history: completed.filter((h) => h.day < day || !gymToday) }, (gymToday?.session as SessionId) ?? undefined);
+
+  // Sessions, with the logged facts dropped in where we have them.
+  const sessions: Session[] = row.sessions.map((s) => {
+    if (s.type === "swim") {
+      const logged = swims.find((w) => w.slot === s.slot) ?? (row.sessions.filter((x) => x.type === "swim").length === 1 ? swims[0] : undefined);
+      if (logged) {
+        const parsed = parseSet(logged.raw);
+        return {
+          type: "swim",
+          slot: s.slot,
+          at: logged.at ?? s.at,
+          minutes: Math.max(30, Math.round(logged.estMin || parsed.totals.estMinutes)) || DEFAULT_SWIM.minutes,
+          metres: logged.distance,
+          load: logged.load,
+          zoneMetres: parsed.totals.byZone,
+          logged: true,
+        };
+      }
+      return { type: "swim", slot: s.slot, at: s.at, minutes: null, metres: null, load: null, logged: false };
+    }
+    if (gymToday) {
+      const mins = gymToday.endedAt ? Math.round((Date.parse(gymToday.endedAt) - Date.parse(gymToday.startedAt)) / 60000) : DEFAULT_GYM.minutes;
+      return { type: "gym", at: s.at, minutes: Math.max(20, Math.min(150, mins)), session: gymToday.session, logged: !!gymToday.endedAt };
+    }
+    return { type: "gym", at: s.at, minutes: null, session: gym.session, logged: false };
+  });
+
+  const body = bodyFrom(p, entries, day);
+  const wholeTreat = row.treat?.whole;
+  const plan = wholeTreat
+    ? null
+    : planDay({
+        body,
+        focus: c.focus,
+        steer: c.steer,
+        kind: row.kind,
+        sessions,
+        protectFuel: protect,
+        foods,
+        recipes,
+        choices: row.choices,
+        seed: Math.floor(Date.parse(day) / 86400000),
+        treat: row.treat ?? null,
+      });
+  if (plan) for (const s of plan.slots) if (row.times[s.slot]) s.at = row.times[s.slot]!;
+
+  return {
+    day,
+    row,
+    plan,
+    coach: c,
+    swimDay: sd,
+    gym,
+    gymToday,
+    swims,
+    body,
+    bfTarget: p.bfTarget,
+    focusAuto: p.focusAuto,
+    focusChosen: p.focus,
+    lastWeighIn: entries.length ? entries[entries.length - 1].day : null,
+  };
+}
