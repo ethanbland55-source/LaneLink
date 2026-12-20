@@ -266,6 +266,19 @@ export function toReading(row: any): Reading | null {
   return { recordId: String(id), at, weight, fields: f, weightOnly };
 }
 
+/** Which person on the Fitdays account is you: the one named like you, else the account owner. */
+async function whoAmI(region: Region, clientId: string, token: string, userId: number): Promise<string | null> {
+  const d = await call(region, "/api/app/account/user/getList", { where: {}, page: { current: 1, size: 20 } }, clientId, token);
+  const people = rows(d);
+  const me = ((await sql`select display_name, username from users where id=${userId}`) as any[])[0];
+  const first = (s: unknown) => String(s ?? "").trim().split(/\s+/)[0].toLowerCase();
+  const pick =
+    people.find((p) => first(p.nickname) && (first(p.nickname) === first(me?.display_name) || first(p.nickname) === first(me?.username))) ??
+    people.find((p) => p.isAdmin === 1) ??
+    people[0];
+  return pick?.accountUserId != null ? String(pick.accountUserId) : null;
+}
+
 /* ---------------- link + sync ------------------------------------- */
 
 export async function linkFitdays(userId: number, identifier: string, password: string) {
@@ -287,7 +300,7 @@ export async function linkFitdays(userId: number, identifier: string, password: 
     insert into fitdays_link (user_id, region, identifier, secret_enc, client_id, token, last_error)
     values (${userId}, ${region}, ${identifier}, ${seal(JSON.stringify(digests))}, ${clientId}, ${token}, null)
     on conflict (user_id) do update set region=${region}, identifier=${identifier}, secret_enc=${seal(JSON.stringify(digests))},
-      client_id=${clientId}, token=${token}, last_error=null`;
+      client_id=${clientId}, token=${token}, last_error=null, account_user_id=null`;
   return syncFitdays(userId, { force: true, history: true });
 }
 
@@ -342,6 +355,17 @@ export async function syncFitdays(userId: number, opts: { force?: boolean; histo
   } catch (e: any) {
     await sql`update fitdays_link set last_error=${String(e?.message ?? e).slice(0, 200)}, last_sync=now() where user_id=${userId}`;
     return { linked: true as const, error: String(e?.message ?? e) };
+  }
+
+  // Only your readings: an account can hold family members too.
+  let mine: string | null = link.account_user_id ?? null;
+  if (!mine) {
+    mine = await whoAmI(region, link.client_id, token!, userId).catch(() => null);
+    if (mine) await sql`update fitdays_link set account_user_id=${mine} where user_id=${userId}`;
+  }
+  if (mine) {
+    raw = raw.filter((r) => String(r.accountUserId ?? r.account_user_id ?? r.suid ?? mine) === mine);
+    await sql`delete from fitdays_records where user_id=${userId} and coalesce(raw->>'accountUserId', ${mine}) <> ${mine}`;
   }
 
   // Store new records.
