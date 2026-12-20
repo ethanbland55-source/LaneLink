@@ -74,7 +74,10 @@ export default function Body() {
 
       {lastScan && SEG_ORDER.some((s) => lastScan[`seg_${s}_muscle_kg`] != null) && (
         <section className="rise rise-3 panel p-4">
-          <div className="eyebrow mb-3">Muscle by segment · {fmtDay(lastScan.day, { day: "numeric", month: "short" })}</div>
+          <div className="eyebrow mb-3">
+            Muscle by segment · {fmtDay(lastScan.day, { day: "numeric", month: "short" })}
+            {(lastScan.derived ?? []).some((k: string) => k.startsWith("seg_")) && <span className="ml-1.5 normal-case tracking-normal text-[var(--color-dim)]">· worked out</span>}
+          </div>
           <SegmentMap now={lastScan} before={prevScan} />
         </section>
       )}

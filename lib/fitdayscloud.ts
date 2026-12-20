@@ -18,6 +18,7 @@
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { sql } from "./db";
+import { DERIVED, fill, learn } from "./derive";
 
 const APP = "Fitdays2";
 const APP_VER = "2.0.3";
@@ -414,7 +415,40 @@ export async function syncFitdays(userId: number, opts: { force?: boolean; histo
         seg_rl_fat_kg = coalesce(case when ${first} then excluded.seg_rl_fat_kg end, weigh_ins.seg_rl_fat_kg, excluded.seg_rl_fat_kg)`;
     added++;
   }
+  if (added) await deriveMissing(userId);
   await sql`update fitdays_link set last_sync=now(), last_error=null where user_id=${userId}`;
   void COLS;
   return { linked: true as const, added };
+}
+
+/**
+ * Work out BMR, subcutaneous/visceral fat and the segments for readings that
+ * don't have them, from a model learned on your real full scans.
+ */
+export async function deriveMissing(userId: number) {
+  const rows = ((await sql`select * from weigh_ins where user_id=${userId}`) as any[]).map((r) => {
+    const o: any = { day: r.day, derived: (r.derived as string[]) ?? [] };
+    for (const k of ["weight_kg", "bf_pct", "muscle_kg", ...DERIVED]) o[k] = r[k] == null ? null : Number(r[k]);
+    return o;
+  });
+  // Learn only from measured values.
+  const real = rows.map((r) => {
+    const c = { ...r };
+    for (const k of r.derived) c[k] = null;
+    return c;
+  });
+  const model = learn(real);
+  for (const r of rows) {
+    const add = fill(model, r);
+    const keys = Object.keys(add);
+    if (!keys.length) continue;
+    const v = (k: string) => (add as any)[k] ?? r[k];
+    await sql`update weigh_ins set
+      bmr_kcal=${v("bmr_kcal")}, subq_fat_pct=${v("subq_fat_pct")}, visceral_fat=${v("visceral_fat")},
+      seg_la_muscle_kg=${v("seg_la_muscle_kg")}, seg_la_fat_kg=${v("seg_la_fat_kg")}, seg_ra_muscle_kg=${v("seg_ra_muscle_kg")}, seg_ra_fat_kg=${v("seg_ra_fat_kg")},
+      seg_tr_muscle_kg=${v("seg_tr_muscle_kg")}, seg_tr_fat_kg=${v("seg_tr_fat_kg")}, seg_ll_muscle_kg=${v("seg_ll_muscle_kg")}, seg_ll_fat_kg=${v("seg_ll_fat_kg")},
+      seg_rl_muscle_kg=${v("seg_rl_muscle_kg")}, seg_rl_fat_kg=${v("seg_rl_fat_kg")},
+      derived = (select array(select distinct unnest(derived || ${keys}::text[])))
+      where user_id=${userId} and day=${r.day}`;
+  }
 }

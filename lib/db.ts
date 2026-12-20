@@ -35,7 +35,7 @@ let schemaReady: Promise<void> | null = null;
  * a database stamped with an older number runs the whole migration again, and
  * every statement in it is `if not exists`, so running it again is harmless.
  */
-const SCHEMA_VERSION = "2026-12-20.3-fitdays";
+const SCHEMA_VERSION = "2026-12-21.1-derived";
 
 /**
  * Creates the tables if they don't exist, adds any columns a newer version
@@ -663,6 +663,9 @@ async function createSchema() {
     raw         jsonb not null,
     primary key (user_id, record_id)
   )`;
+
+  // Which fields of a weigh-in were worked out by Lane (lib/derive.ts) rather than measured.
+  await sql`alter table weigh_ins add column if not exists derived text[] not null default '{}'`;
 
   // --- Profile additions ---------------------------------------------------
   // focus: what the plan is prioritising right now (perform | balanced | lean),

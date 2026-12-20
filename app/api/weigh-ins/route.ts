@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { deriveMissing } from "@/lib/fitdayscloud";
 import { sql, ensureSchema } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { parseClock, type Tag } from "@/lib/trend";
@@ -36,6 +37,7 @@ function tagForHour(hour: number): Tag {
 function row(r: any) {
   return {
     day: r.day,
+    derived: (r.derived as string[] | undefined) ?? [],
     weight_kg: r.weight_kg == null ? null : Number(r.weight_kg),
     tag: (TAGS.includes(r.tag) ? r.tag : "morning") as Tag,
     at_time: r.at_time ?? null,
@@ -78,7 +80,7 @@ export async function GET(req: Request) {
            protein_pct, bmr_kcal, body_age,
            seg_la_muscle_kg, seg_la_fat_kg, seg_ra_muscle_kg, seg_ra_fat_kg,
            seg_tr_muscle_kg, seg_tr_fat_kg, seg_ll_muscle_kg, seg_ll_fat_kg,
-           seg_rl_muscle_kg, seg_rl_fat_kg
+           seg_rl_muscle_kg, seg_rl_fat_kg, derived
     from weigh_ins
     where user_id = ${who.id} and day > current_date - ${days}::int
     order by day`;
@@ -188,6 +190,9 @@ export async function PUT(req: Request) {
   }
 
   const method = bfPct == null ? null : "scan";
+  // Worked-out values stay marked as such unless this save changed them.
+  const prev = ((await sql`select * from weigh_ins where user_id=${who.id} and day=${day}`) as any[])[0];
+  const stillDerived = ((prev?.derived as string[]) ?? []).filter((k) => prev[k] != null && (x as any)[k] != null && Number(prev[k]) === Number((x as any)[k]));
   const rows = await sql`
     insert into weigh_ins (user_id, day, weight_kg, tag, at_time, bf_pct, bf_method, note,
                            muscle_kg, water_pct, bone_kg, visceral_fat, subq_fat_pct,
@@ -212,13 +217,15 @@ export async function PUT(req: Request) {
       seg_ra_muscle_kg = ${x.seg_ra_muscle_kg}, seg_ra_fat_kg = ${x.seg_ra_fat_kg},
       seg_tr_muscle_kg = ${x.seg_tr_muscle_kg}, seg_tr_fat_kg = ${x.seg_tr_fat_kg},
       seg_ll_muscle_kg = ${x.seg_ll_muscle_kg}, seg_ll_fat_kg = ${x.seg_ll_fat_kg},
-      seg_rl_muscle_kg = ${x.seg_rl_muscle_kg}, seg_rl_fat_kg = ${x.seg_rl_fat_kg}
+      seg_rl_muscle_kg = ${x.seg_rl_muscle_kg}, seg_rl_fat_kg = ${x.seg_rl_fat_kg},
+      derived = ${stillDerived}::text[]
     returning to_char(day, 'YYYY-MM-DD') as day, weight_kg, tag, at_time, bf_pct, bf_method, note,
               muscle_kg, water_pct, bone_kg, visceral_fat, subq_fat_pct, skeletal_pct,
               protein_pct, bmr_kcal, body_age,
               seg_la_muscle_kg, seg_la_fat_kg, seg_ra_muscle_kg, seg_ra_fat_kg,
               seg_tr_muscle_kg, seg_tr_fat_kg, seg_ll_muscle_kg, seg_ll_fat_kg,
-              seg_rl_muscle_kg, seg_rl_fat_kg`;
+              seg_rl_muscle_kg, seg_rl_fat_kg, derived`;
+  await deriveMissing(who.id).catch(() => {});
 
   /**
    * Keep the profile's figure pointed at the newest scan.
