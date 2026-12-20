@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { parseExportText, parseTable, type ExportRow } from "@/lib/fitdaysexport";
+import { readXlsx } from "../ui/xlsx";
 import { Hero, Spinner, fmtDay } from "../ui/bits";
 import { Sheet } from "../ui/sheet";
 import { IconCamera, IconPlus } from "../ui/icons";
@@ -255,6 +257,7 @@ const SCAN_KEYS = SCAN_METRICS.map((m) => m.key);
 const SEG_KEYS = SEG_ORDER.flatMap((s) => [`seg_${s}_muscle_kg`, `seg_${s}_fat_kg`]);
 
 function LogForm({ init, onSaved }: { init: Partial<Row>; onSaved: () => void }) {
+  const [imp, setImp] = useState(false);
   const [f, setF] = useState<Record<string, any>>(() => ({ ...init }));
   const [scan, setScan] = useState(init.bf_pct != null);
   const [busy, setBusy] = useState(false);
@@ -295,11 +298,18 @@ function LogForm({ init, onSaved }: { init: Partial<Row>; onSaved: () => void })
     onSaved();
   }
 
+  if (imp) return <ImportBox onDone={onSaved} onBack={() => setImp(false)} />;
+
   return (
     <div className="space-y-4">
-      <button className="btn w-full" onClick={() => file.current?.click()} disabled={!!ocr}>
-        <IconCamera size={18} /> {ocr ? `Reading… ${Math.round(ocr.p * 100)}%` : "Read Fitdays screenshots"}
-      </button>
+      <div className="grid grid-cols-2 gap-2">
+        <button className="btn" onClick={() => file.current?.click()} disabled={!!ocr}>
+          <IconCamera size={18} /> {ocr ? `Reading… ${Math.round(ocr.p * 100)}%` : "Screenshots"}
+        </button>
+        <button className="btn" onClick={() => setImp(true)}>
+          Fitdays export
+        </button>
+      </div>
       <input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => fromShot(e.target.files)} />
       {msg && <p className="text-center text-[0.8rem] font-semibold text-[var(--color-mut)]">{msg}</p>}
 
@@ -358,5 +368,71 @@ function SegRow({ id, f, set }: { id: string; f: Record<string, any>; set: (k: s
       <input className="field num px-2" inputMode="decimal" placeholder="muscle" value={f[`seg_${id}_muscle_kg`] ?? ""} onChange={set(`seg_${id}_muscle_kg`)} />
       <input className="field num px-2" inputMode="decimal" placeholder="fat" value={f[`seg_${id}_fat_kg`] ?? ""} onChange={set(`seg_${id}_fat_kg`)} />
     </>
+  );
+}
+
+/** Paste the table from Fitdays' Export (or pick the file it saved). */
+function ImportBox({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
+  const [rows, setRows] = useState<ExportRow[] | null>(null);
+  const [text, setText] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const pick = useRef<HTMLInputElement>(null);
+
+  function fromText(t: string) {
+    setText(t);
+    const r = parseExportText(t);
+    setRows(r.length ? r : null);
+    setMsg(t.trim() && !r.length ? "No readings found in that." : "");
+  }
+  async function fromFile(f: File | undefined) {
+    if (!f) return;
+    try {
+      const r = /\.xlsx$/i.test(f.name) ? parseTable(await readXlsx(f)) : parseExportText(await f.text());
+      setRows(r.length ? r : null);
+      setMsg(r.length ? "" : "No readings found in that file.");
+    } catch {
+      setMsg("Couldn't read that file.");
+    }
+  }
+  async function go() {
+    if (!rows) return;
+    setBusy(true);
+    const r = await fetch("/api/weigh-ins/import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ rows }) });
+    const d = await r.json().catch(() => ({}));
+    setBusy(false);
+    if (!r.ok) return setMsg(d.error ?? "Import failed.");
+    onDone();
+  }
+  const days = rows ? [...new Set(rows.map((r) => r.day))].sort() : [];
+
+  return (
+    <div className="space-y-3">
+      <p className="text-[0.8rem] text-[var(--color-mut)]">Fitdays → history → ⋮ → Export. Paste the table here, or pick the file.</p>
+      <textarea
+        className="field min-h-[8rem] font-mono text-[0.72rem]"
+        placeholder="Paste here"
+        value={text}
+        onChange={(e) => fromText(e.target.value)}
+      />
+      <input ref={pick} type="file" accept=".xlsx,.csv,.txt,text/csv" hidden onChange={(e) => fromFile(e.target.files?.[0])} />
+      <button className="btn btn-sm w-full" onClick={() => pick.current?.click()}>
+        Pick file
+      </button>
+      {rows && (
+        <p className="text-[0.82rem] font-bold">
+          {rows.length} readings · {fmtDay(days[0], { day: "numeric", month: "short" })} – {fmtDay(days[days.length - 1], { day: "numeric", month: "short", year: "numeric" })}
+        </p>
+      )}
+      {msg && <p className="text-[0.8rem] font-semibold text-[var(--color-bad)]">{msg}</p>}
+      <div className="flex gap-2">
+        <button className="btn" onClick={onBack}>
+          Back
+        </button>
+        <button className="btn btn-hot flex-1" disabled={!rows || busy} onClick={go}>
+          {busy ? "Importing…" : "Import"}
+        </button>
+      </div>
+    </div>
   );
 }

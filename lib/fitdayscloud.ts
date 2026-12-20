@@ -462,8 +462,10 @@ export async function deriveMissing(userId: number) {
     return c;
   });
   const model = learn(real);
-  for (const r of rows) {
-    const add = fill(model, r);
+  // Re-work every derived value with the latest model, so each new real scan
+  // makes all the worked-out ones more accurate.
+  for (const [i, r] of rows.entries()) {
+    const add = fill(model, real[i]);
     const keys = Object.keys(add);
     if (!keys.length) continue;
     const v = (k: string) => (add as any)[k] ?? r[k];

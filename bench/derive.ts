@@ -6,7 +6,7 @@ async function main() {
   const { neon } = await import("@neondatabase/serverless");
   const sql = neon(process.env.DATABASE_URL!);
   const rows: any[] = ((await sql`select * from weigh_ins where user_id=1 and bmr_kcal is not null`) as any[]).map((r) =>
-    Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v == null || typeof v === "object" ? v : isNaN(Number(v)) ? v : Number(v)])));
+    Object.fromEntries(Object.entries(r).map(([k, v]) => [k, (r.derived ?? []).includes(k) ? null : v == null || typeof v === "object" ? v : isNaN(Number(v)) ? v : Number(v)])));
   for (const key of DERIVED) {
     const errs: number[] = [];
     rows.forEach((r, i) => {
