@@ -75,7 +75,11 @@ export default function Me() {
         </Field>
       </Card>
 
-      <Card title="Daily weight from Apple Health (optional)">
+      <FitdaysCard />
+
+      <details className="panel group p-4">
+        <summary className="eyebrow cursor-pointer list-none">Apple Health instead</summary>
+        <div className="mt-3 space-y-3">
         <ol className="list-decimal space-y-1.5 pl-5 text-[0.82rem] text-[var(--color-mut)]">
           <li>Fitdays → Me → Apple Health → turn on.</li>
           <li>
@@ -107,7 +111,8 @@ export default function Me() {
         <button className="btn btn-sm w-full" onClick={() => save({ newToken: true })}>
           New token
         </button>
-      </Card>
+        </div>
+      </details>
 
       <Card title="Unlock">
         <button className="btn w-full" onClick={() => setPattern(true)}>
@@ -167,6 +172,81 @@ export default function Me() {
         <NewPattern onDone={() => setPattern(false)} />
       </Sheet>
     </div>
+  );
+}
+
+type Link = { identifier: string; region: string; lastSync: string | null; error: string | null; records: number } | null;
+
+function FitdaysCard() {
+  const [link, setLink] = useState<Link | undefined>(undefined);
+  const [f, setF] = useState({ email: "", password: "" });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+  const load = () => fetch("/api/fitdays").then((r) => r.json()).then((d) => setLink(d.link ?? null));
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function post(body: any) {
+    setBusy(true);
+    setErr("");
+    setMsg("");
+    const r = await fetch("/api/fitdays", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    setBusy(false);
+    if (!r.ok || d.error) return setErr(d.error ?? "Couldn't reach Fitdays.");
+    setF((x) => ({ ...x, password: "" }));
+    if (typeof d.added === "number") setMsg(d.added ? `${d.added} new reading${d.added === 1 ? "" : "s"}` : "Up to date");
+    if (d.added) window.dispatchEvent(new Event("lane:data"));
+    load();
+  }
+
+  return (
+    <Card title="Fitdays">
+      {link === undefined ? (
+        <Spinner />
+      ) : link ? (
+        <>
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="truncate font-bold">{link.identifier}</div>
+              <div className="text-[0.75rem] text-[var(--color-dim)]">
+                {link.records} readings · {link.lastSync ? `synced ${new Date(link.lastSync).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "not synced"}
+              </div>
+            </div>
+            <span className="chip" data-on={!link.error}>{link.error ? "Error" : "Linked"}</span>
+          </div>
+          {link.error && <p className="text-[0.8rem] font-semibold text-[var(--color-bad)]">{link.error}</p>}
+          {msg && <p className="text-[0.8rem] font-semibold text-[var(--color-good)]">{msg}</p>}
+          {err && <p className="text-[0.8rem] font-semibold text-[var(--color-bad)]">{err}</p>}
+          <div className="flex gap-2">
+            <button className="btn btn-sm flex-1" disabled={busy} onClick={() => post({ force: true, history: true })}>
+              {busy ? "Syncing…" : "Sync now"}
+            </button>
+            <button className="btn btn-sm btn-ghost" onClick={async () => (await fetch("/api/fitdays", { method: "DELETE" }), load())}>
+              Unlink
+            </button>
+          </div>
+        </>
+      ) : (
+        <form
+          className="space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            post(f);
+          }}
+        >
+          <p className="text-[0.8rem] text-[var(--color-mut)]">Sign in with your Fitdays account. Every weigh-in arrives on its own.</p>
+          <input className="field" type="email" autoComplete="username" placeholder="Fitdays email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+          <input className="field" type="password" autoComplete="current-password" placeholder="Fitdays password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
+          {err && <p className="text-[0.8rem] font-semibold text-[var(--color-bad)]">{err}</p>}
+          <button className="btn btn-hot w-full" disabled={busy || !f.email || !f.password}>
+            {busy ? "Linking…" : "Link Fitdays"}
+          </button>
+        </form>
+      )}
+    </Card>
   );
 }
 

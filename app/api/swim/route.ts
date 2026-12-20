@@ -18,12 +18,17 @@ export async function GET(req: Request) {
   const today = todayKey();
   const to = DAY.test(u.get("to") ?? "") ? u.get("to")! : today;
   const from = DAY.test(u.get("from") ?? "") ? u.get("from")! : addDays(to, -48);
-  const [swims, meets] = await Promise.all([readSwims(who.id, from, to), readMeets(who.id)]);
+  const [swims, meets, wrow] = await Promise.all([
+    readSwims(who.id, from, to),
+    readMeets(who.id),
+    sql`select weight_kg from weigh_ins where user_id=${who.id} and weight_kg is not null order by day desc limit 1`,
+  ]);
   const daily = new Map<string, number>();
   for (const s of swims) daily.set(s.day, (daily.get(s.day) ?? 0) + s.distance);
   const days = [...daily].map(([day, metres]) => ({ day, metres }));
   return NextResponse.json({
     today,
+    weightKg: Number((wrow as any[])[0]?.weight_kg) || 75,
     phase: swimDay(today, meets),
     swims,
     compliance: taperCompliance(days, meets).filter((r) => r.status !== "n/a"),

@@ -22,6 +22,8 @@ export default function Body() {
       .then((d) => setRows((Array.isArray(d) ? d : d.entries ?? d.rows ?? []).map((r: any) => ({ ...r, day: String(r.day).slice(0, 10) }))));
   useEffect(() => {
     load();
+    window.addEventListener("lane:data", load);
+    return () => window.removeEventListener("lane:data", load);
   }, []);
 
   const sorted = useMemo(() => (rows ?? []).slice().sort((a, b) => (a.day < b.day ? -1 : 1)), [rows]);

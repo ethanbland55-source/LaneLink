@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 import { Lock } from "./lock";
 import { Fresh } from "./fresh";
+import { Sync } from "./sync";
 import { IconCalendar, IconFuel, IconGym, IconSwim, IconUser } from "./ui/icons";
 
 export type Area = "nutrition" | "swim" | "gym" | "season" | "setup";
@@ -49,6 +50,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     <>
       <Fresh />
       <Lock />
+      <Sync />
       <div className="corner fixed right-3 z-30 flex gap-2 safe-t" style={{ top: 0 }}>
         <Link
           href="/season"

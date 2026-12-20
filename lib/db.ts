@@ -35,7 +35,7 @@ let schemaReady: Promise<void> | null = null;
  * a database stamped with an older number runs the whole migration again, and
  * every statement in it is `if not exists`, so running it again is harmless.
  */
-const SCHEMA_VERSION = "2026-12-20.2-supps";
+const SCHEMA_VERSION = "2026-12-20.3-fitdays";
 
 /**
  * Creates the tables if they don't exist, adds any columns a newer version
@@ -640,6 +640,29 @@ async function createSchema() {
   // and whether they're only for training days.
   await sql`alter table supplements add column if not exists slot text`;
   await sql`alter table supplements add column if not exists training_only boolean not null default false`;
+
+  // Fitdays cloud link: the app signs in to your Fitdays account and pulls each
+  // measurement automatically. Only the password *digests* Fitdays' own login
+  // uses are kept, encrypted with AUTH_SECRET — never the password itself.
+  await sql`create table if not exists fitdays_link (
+    user_id     int primary key,
+    region      text not null default 'eu',
+    identifier  text not null,
+    secret_enc  text not null,
+    client_id   text not null,
+    token       text,
+    last_sync   timestamptz,
+    last_error  text,
+    created_at  timestamptz not null default now()
+  )`;
+  // Every record exactly as Fitdays sent it, so nothing it measures is ever lost.
+  await sql`create table if not exists fitdays_records (
+    user_id     int  not null,
+    record_id   text not null,
+    measured_at timestamptz,
+    raw         jsonb not null,
+    primary key (user_id, record_id)
+  )`;
 
   // --- Profile additions ---------------------------------------------------
   // focus: what the plan is prioritising right now (perform | balanced | lean),

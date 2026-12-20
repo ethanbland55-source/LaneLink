@@ -9,9 +9,11 @@ import { readImage } from "../ui/ocr";
 import { parseSet, formatSet, toTSV, type ParsedSet, type SetNode, type Zone } from "@/lib/swimset";
 import type { SwimRow } from "@/lib/lane";
 import type { SwimDay } from "@/lib/season";
+import { swimKcal } from "@/lib/day";
 
 type Data = {
   today: string;
+  weightKg: number;
   phase: SwimDay;
   swims: SwimRow[];
   compliance: { day: string; phase: string; target: number | null; actual: number; status: string }[];
@@ -29,7 +31,7 @@ export default function Swim() {
   const [edit, setEdit] = useState<Partial<SwimRow> | null>(null);
   const [day, setDay] = useState<string | null>(null);
 
-  const load = () => fetch("/api/swim").then((r) => r.json()).then((j: Data) => (setD(j), setDay((x) => x ?? j.today)));
+  const load = () => fetch("/api/swim").then((r) => r.json()).then((j: Data) => ((BODY_KG = j.weightKg || 75), setD(j), setDay((x) => x ?? j.today)));
   useEffect(() => {
     load();
   }, []);
@@ -130,8 +132,27 @@ export default function Swim() {
 
 /* ------------------------------------------------------------------ */
 
+let BODY_KG = 75;
+
+/**
+ * Fuel for a set: net energy from zone METs (Ainsworth Compendium), refuel
+ * carbs 1.0–1.2 g/kg in the first hours after hard work (ACSM/IOC), protein
+ * ~0.3 g/kg (ISSN), fluid ~0.5 L per hour of swimming.
+ */
+function fuelFor(p: ParsedSet) {
+  const t = p.totals;
+  const byZ = t.byZone as Partial<Record<1 | 2 | 3 | 4 | 5, number>>;
+  const kcal = Math.round(swimKcal(BODY_KG, { type: "swim", slot: "am", at: null, minutes: t.estMinutes || null, metres: t.distance, load: t.load, zoneMetres: byZ, logged: true }));
+  const hard = ((byZ[4] ?? 0) + (byZ[5] ?? 0)) / Math.max(1, t.distance);
+  const carbs = Math.round(BODY_KG * (t.estMinutes >= 75 || hard > 0.15 ? 1.2 : t.estMinutes >= 45 ? 1.0 : 0.6));
+  const protein = Math.round(BODY_KG * 0.3);
+  const litres = Math.round((t.estMinutes / 60) * 0.5 * 10) / 10;
+  return { kcal, carbs, protein, litres };
+}
+
 function Totals({ p }: { p: ParsedSet }) {
   const t = p.totals;
+  const fuel = fuelFor(p);
   const zt = ([1, 2, 3, 4, 5] as Zone[]).map((z) => t.byZone[z] ?? 0);
   const sum = zt.reduce((a, b) => a + b, 0) || 1;
   return (
@@ -169,6 +190,20 @@ function Totals({ p }: { p: ParsedSet }) {
               {ZONE_NAME[z]} {t.byZone[z]}m
             </span>
           ))}
+      </div>
+      <div className="mt-3 grid grid-cols-4 gap-2 border-t border-white/5 pt-3 text-center">
+        {[
+          ["Burn", `${fuel.kcal}`, "kcal"],
+          ["Refuel", `${fuel.carbs}`, "g carbs"],
+          ["Protein", `${fuel.protein}`, "g"],
+          ["Drink", `${fuel.litres}`, "L"],
+        ].map(([k, v, u]) => (
+          <div key={k}>
+            <div className="eyebrow">{k}</div>
+            <div className="num text-base font-extrabold">{v}</div>
+            <div className="text-[0.62rem] text-[var(--color-dim)]">{u}</div>
+          </div>
+        ))}
       </div>
     </div>
   );

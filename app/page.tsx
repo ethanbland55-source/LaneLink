@@ -56,6 +56,12 @@ export default function Fuel() {
   }, []);
 
   useEffect(() => {
+    const again = () => load(day ?? undefined);
+    window.addEventListener("lane:data", again);
+    return () => window.removeEventListener("lane:data", again);
+  }, [load, day]);
+
+  useEffect(() => {
     load();
     fetch("/api/library").then((r) => r.json()).then(setLib).catch(() => {});
   }, [load]);
