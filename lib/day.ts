@@ -105,6 +105,21 @@ export type Body = {
   neat: number;
 };
 
+/** A fixed dose that rides along with a meal. Never resized; its macros (if any) count. */
+export type SuppIn = {
+  id: number;
+  name: string;
+  dose: number;
+  unit: string;
+  timing: "anytime" | "with_food" | "pre_session" | "post_session" | "evening";
+  slot: Slot | null;
+  trainingOnly: boolean;
+  kcal: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+};
+
 export type Treat = { slot: Slot | "extra"; label: string; kcal: number; protein: number; carbs: number; fat: number };
 
 export type DayInput = {
@@ -123,6 +138,7 @@ export type DayInput = {
   /** Day number, for gentle rotation between equally good recipes. */
   seed?: number;
   treat?: Treat | null;
+  supplements?: SuppIn[];
 };
 
 export type PlannedItem = { foodId: number; name: string; grams: number; units: number | null; unitName: string | null; macros: Macros };
@@ -138,6 +154,7 @@ export type PlannedSlot = {
   target: Macros;
   why: string;
   treat?: Treat;
+  supps: { id: number; name: string; dose: number; unit: string }[];
 };
 
 export type Energy = {
@@ -670,6 +687,28 @@ function fitError(r: Recipe, foods: Map<number, Food>, t: Macros): number {
 /* The whole day                                                       */
 /* ------------------------------------------------------------------ */
 
+/** Which slot of today's layout a supplement goes with (index), or -1 to skip it today. */
+export function placeSupp(sp: SuppIn, layout: { slot: Slot }[], training: boolean): number {
+  if (sp.trainingOnly && !training) return -1;
+  const at = (s: Slot) => layout.findIndex((l) => l.slot === s);
+  if (sp.slot) {
+    const i = at(sp.slot);
+    if (i >= 0) return i;
+  }
+  const order: Record<SuppIn["timing"], Slot[]> = {
+    anytime: ["breakfast", "lunch", "dinner"],
+    with_food: ["breakfast", "lunch", "dinner"],
+    pre_session: ["pre_swim", "lunch", "breakfast"],
+    post_session: ["post_swim", "post_gym", "dinner"],
+    evening: ["evening", "dinner"],
+  };
+  for (const s of order[sp.timing]) {
+    const i = at(s);
+    if (i >= 0) return i;
+  }
+  return layout.length ? 0 : -1;
+}
+
 export function planDay(input: DayInput): DayPlan {
   const t = dayTargets(input);
   const foods = new Map(input.foods.map((f) => [f.id, f]));
@@ -707,8 +746,21 @@ export function planDay(input: DayInput): DayPlan {
   const fixedSlot = layout.map((l) =>
     treat && treat.slot === l.slot ? { kcal: treat.kcal, protein: treat.protein, carbs: treat.carbs, fat: treat.fat } : { ...ZERO }
   );
-  const dayFixed: Macros = treat ? { kcal: treat.kcal, protein: treat.protein, carbs: treat.carbs, fat: treat.fat } : { ...ZERO };
+  let dayFixed: Macros = treat ? { kcal: treat.kcal, protein: treat.protein, carbs: treat.carbs, fat: treat.fat } : { ...ZERO };
   if (treat && treat.slot === "extra") notes.push(`${treat.label} included.`);
+
+  const suppAt = new Map<number, number>();
+  for (const sp of input.supplements ?? []) {
+    const i = placeSupp(sp, layout, input.sessions.length > 0);
+    if (i < 0) continue;
+    suppAt.set(sp.id, i);
+    const m = { kcal: sp.kcal, protein: sp.protein, carbs: sp.carbs, fat: sp.fat };
+    fixedSlot[i] = add(fixedSlot[i], m);
+    dayFixed.kcal += m.kcal;
+    dayFixed.protein += m.protein;
+    dayFixed.carbs += m.carbs;
+    dayFixed.fat += m.fat;
+  }
 
   const vars: Var[] = [];
   chosen.forEach((r, s) => {
@@ -738,7 +790,9 @@ export function planDay(input: DayInput): DayPlan {
       });
     });
     const isTreat = !!treat && treat.slot === l.slot;
-    const m = isTreat ? round(fixedSlot[s]) : round(sum(items.map((x) => x.macros)));
+    const supps = (input.supplements ?? []).filter((sp) => suppAt.get(sp.id) === s);
+    const suppM = sum(supps.map((sp) => ({ kcal: sp.kcal, protein: sp.protein, carbs: sp.carbs, fat: sp.fat })));
+    const m = isTreat ? round(fixedSlot[s]) : round(add(sum(items.map((x) => x.macros)), suppM));
     return {
       slot: l.slot,
       label: SLOT_LABEL[l.slot],
@@ -751,6 +805,7 @@ export function planDay(input: DayInput): DayPlan {
       target: round(slotT[s]),
       why: whyFor(l.slot, input.body.weightKg),
       treat: isTreat ? treat! : undefined,
+      supps: supps.map((sp) => ({ id: sp.id, name: sp.name, dose: sp.dose, unit: sp.unit })),
     };
   });
 

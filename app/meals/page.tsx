@@ -5,9 +5,11 @@ import { Hero, MacroChips, Segmented, Spinner } from "../ui/bits";
 import { Sheet } from "../ui/sheet";
 import { IconPlus, IconTrash } from "../ui/icons";
 import type { Food, Recipe, RecipeItem, Slot } from "@/lib/day";
+import type { Supp } from "@/lib/library";
+import { SUPPLEMENT_LIBRARY, TIMING_LABEL, type SuppTiming } from "@/lib/supplements";
 import { SLOT_LABEL, ALL_SLOTS } from "@/lib/day";
 
-type Lib = { foods: Food[]; recipes: Recipe[] };
+type Lib = { foods: Food[]; recipes: Recipe[]; supplements: Supp[] };
 
 /**
  * Meals and the foods they're made of. Deliberately small: a food is its
@@ -16,7 +18,8 @@ type Lib = { foods: Food[]; recipes: Recipe[] };
  */
 export default function Meals() {
   const [lib, setLib] = useState<Lib | null>(null);
-  const [tab, setTab] = useState<"meals" | "foods">("meals");
+  const [tab, setTab] = useState<"meals" | "foods" | "supps">("meals");
+  const [editSupp, setEditSupp] = useState<Partial<Supp> | null>(null);
   const [editMeal, setEditMeal] = useState<Partial<Recipe> | null>(null);
   const [editFood, setEditFood] = useState<Partial<Food> | null>(null);
   const [err, setErr] = useState("");
@@ -33,7 +36,7 @@ export default function Meals() {
     setLib(j);
     return true;
   }
-  async function remove(type: "food" | "recipe", id: number) {
+  async function remove(type: "food" | "recipe" | "supp", id: number) {
     setErr("");
     const r = await fetch(`/api/library?type=${type}&id=${id}`, { method: "DELETE" });
     const j = await r.json();
@@ -54,14 +57,21 @@ export default function Meals() {
           options={[
             { value: "meals", label: `Meals · ${lib.recipes.length}` },
             { value: "foods", label: `Foods · ${lib.foods.length}` },
+            { value: "supps", label: `Supps · ${lib.supplements.length}` },
           ]}
           value={tab}
           onChange={setTab}
         />
         <button
           className="btn btn-hot btn-icon"
-          aria-label={tab === "meals" ? "New meal" : "New food"}
-          onClick={() => (tab === "meals" ? setEditMeal({ name: "", slots: [], items: [], favourite: false }) : setEditFood({ name: "" }))}
+          aria-label={tab === "meals" ? "New meal" : tab === "foods" ? "New food" : "New supplement"}
+          onClick={() =>
+            tab === "meals"
+              ? setEditMeal({ name: "", slots: [], items: [], favourite: false })
+              : tab === "foods"
+                ? setEditFood({ name: "" })
+                : setEditSupp({ name: "", dose: 0, unit: "g", timing: "anytime", slot: null, trainingOnly: false })
+          }
         >
           <IconPlus />
         </button>
@@ -86,6 +96,24 @@ export default function Meals() {
             </button>
           ))}
           {!lib.recipes.length && <Empty text="No meals yet. Add foods first, then build a meal from them." />}
+        </div>
+      ) : tab === "supps" ? (
+        <div className="panel divide-y divide-white/5 px-4">
+          {lib.supplements.map((sp) => (
+            <button key={sp.id} className="flex w-full items-center justify-between gap-3 py-3 text-left" onClick={() => setEditSupp(sp)}>
+              <div className="min-w-0">
+                <div className="truncate font-bold">{sp.name}</div>
+                <div className="text-[0.72rem] text-[var(--color-dim)]">
+                  {sp.slot ? SLOT_LABEL[sp.slot] : TIMING_LABEL[sp.timing as SuppTiming]}
+                  {sp.trainingOnly ? " · training days" : ""}
+                </div>
+              </div>
+              <span className="num shrink-0 text-sm font-extrabold">
+                {sp.dose} {sp.unit}
+              </span>
+            </button>
+          ))}
+          {!lib.supplements.length && <Empty text="No supplements." />}
         </div>
       ) : (
         <div className="panel divide-y divide-white/5 px-4">
@@ -113,6 +141,16 @@ export default function Meals() {
             onSave={async (m) => (await save({ type: "recipe", ...m })) && setEditMeal(null)}
             onDelete={editMeal.id ? async () => (await remove("recipe", editMeal.id!)) && setEditMeal(null) : undefined}
             onNewFood={() => setEditFood({ name: "" })}
+          />
+        )}
+      </Sheet>
+      <Sheet open={!!editSupp} onClose={() => setEditSupp(null)} title={editSupp?.id ? "Edit supplement" : "New supplement"}>
+        {editSupp && (
+          <SuppForm
+            supp={editSupp}
+            err={err}
+            onSave={async (x) => (await save({ type: "supp", ...x })) && setEditSupp(null)}
+            onDelete={editSupp.id ? async () => (await remove("supp", editSupp.id!)) && setEditSupp(null) : undefined}
           />
         )}
       </Sheet>
@@ -295,6 +333,91 @@ function FoodForm({ food, err, onSave, onDelete }: { food: Partial<Food>; err: s
         )}
         <button className="btn btn-hot flex-1" onClick={() => onSave(f)}>
           Save food
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const UNITS = ["g", "mg", "mcg", "IU", "capsule", "scoop", "ml"];
+const TIMINGS = Object.keys(TIMING_LABEL) as SuppTiming[];
+
+function SuppForm({ supp, err, onSave, onDelete }: { supp: Partial<Supp>; err: string; onSave: (s: Partial<Supp>) => void; onDelete?: () => void }) {
+  const [f, setF] = useState<Partial<Supp>>(supp);
+  const [macros, setMacros] = useState(!!(supp.kcal || supp.protein || supp.carbs || supp.fat));
+  const num = (k: keyof Supp) => (e: React.ChangeEvent<HTMLInputElement>) => setF((x) => ({ ...x, [k]: e.target.value === "" ? 0 : Number(e.target.value.replace(/[^\d.]/g, "")) }));
+  return (
+    <div className="space-y-4">
+      {!supp.id && (
+        <div className="scroll-x flex gap-1.5">
+          {SUPPLEMENT_LIBRARY.map((x) => (
+            <button
+              key={x.name}
+              className="chip shrink-0"
+              data-on={f.name === x.name}
+              onClick={() => setF({ ...f, name: x.name, dose: x.dose, unit: x.unit, timing: x.timing, kcal: x.kcal, protein: x.protein, carbs: x.carbs, fat: x.fat })}
+            >
+              {x.name}
+            </button>
+          ))}
+        </div>
+      )}
+      <input className="field" placeholder="Name" value={f.name ?? ""} onChange={(e) => setF({ ...f, name: e.target.value })} />
+      <div className="grid grid-cols-[1fr_auto] gap-2">
+        <input className="field num" inputMode="decimal" placeholder="Dose" value={f.dose || ""} onChange={num("dose")} />
+        <select className="field w-28" value={f.unit ?? "g"} onChange={(e) => setF({ ...f, unit: e.target.value })}>
+          {UNITS.map((u) => (
+            <option key={u}>{u}</option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <div className="eyebrow mb-2">When</div>
+        <div className="flex flex-wrap gap-2">
+          {TIMINGS.map((t) => (
+            <button key={t} className="chip" data-on={!f.slot && f.timing === t} onClick={() => setF({ ...f, timing: t, slot: null })}>
+              {TIMING_LABEL[t]}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div>
+        <div className="eyebrow mb-2">Or with a meal</div>
+        <div className="flex flex-wrap gap-2">
+          {ALL_SLOTS.map((sl) => (
+            <button key={sl} className="chip" data-on={f.slot === sl} onClick={() => setF({ ...f, slot: f.slot === sl ? null : sl })}>
+              {SLOT_LABEL[sl]}
+            </button>
+          ))}
+        </div>
+      </div>
+      <label className="flex items-center gap-2 text-sm font-bold">
+        <input type="checkbox" className="h-5 w-5 accent-[var(--a1)]" checked={!!f.trainingOnly} onChange={(e) => setF({ ...f, trainingOnly: e.target.checked })} />
+        Training days only
+      </label>
+      <label className="flex items-center gap-2 text-sm font-bold">
+        <input type="checkbox" className="h-5 w-5 accent-[var(--a1)]" checked={macros} onChange={(e) => setMacros(e.target.checked)} />
+        Has calories
+      </label>
+      {macros && (
+        <div className="grid grid-cols-4 gap-2">
+          {(["kcal", "protein", "carbs", "fat"] as const).map((k) => (
+            <label key={k} className="text-[0.7rem] font-bold capitalize text-[var(--color-mut)]">
+              {k}
+              <input className="field num mt-1 px-2" inputMode="decimal" value={(f as any)[k] || ""} onChange={num(k)} />
+            </label>
+          ))}
+        </div>
+      )}
+      {err && <p className="text-sm font-semibold text-[var(--color-bad)]">{err}</p>}
+      <div className="flex gap-2">
+        {onDelete && (
+          <button className="btn" onClick={onDelete}>
+            Delete
+          </button>
+        )}
+        <button className="btn btn-hot flex-1" disabled={!f.name} onClick={() => onSave(macros ? f : { ...f, kcal: 0, protein: 0, carbs: 0, fat: 0 })}>
+          Save
         </button>
       </div>
     </div>

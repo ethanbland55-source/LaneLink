@@ -134,3 +134,9 @@ export const IconMoon = ({ size, className }: P) => (
     <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z" />
   </svg>
 );
+export const IconPill = ({ size, className }: P) => (
+  <svg {...base(size)} className={className}>
+    <rect x="3" y="8.5" width="18" height="7" rx="3.5" transform="rotate(-35 12 12)" />
+    <path d="m9.2 8 5.6 8" />
+  </svg>
+);

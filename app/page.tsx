@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Hero, MacroChips, MacroDonut, MacroLine, MiniSplit, Segmented, Spinner, addDaysClient, fmtDay, MACRO_COLOUR } from "./ui/bits";
 import { Sheet } from "./ui/sheet";
-import { IconChevron, IconEye, IconGym, IconMoon, IconScale, IconSwim, IconTreat, IconTrophy } from "./ui/icons";
+import { IconChevron, IconEye, IconGym, IconMoon, IconPill, IconScale, IconSwim, IconTreat, IconTrophy } from "./ui/icons";
 import type { Today } from "@/lib/lane";
 import type { DayKind, Focus, PlannedSlot, Slot } from "@/lib/day";
 import { DAY_KINDS, FOCUS } from "@/lib/day";
@@ -346,6 +346,15 @@ function MealCard({ s, i, onSwap, onTime }: { s: PlannedSlot; i: number; onSwap:
             </button>
           )}
         </div>
+        {s.supps.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {s.supps.map((sp) => (
+              <span key={sp.id} className="inline-flex h-6 items-center gap-1 rounded-full bg-white/[.06] px-2 text-[0.7rem] font-bold text-[var(--color-mut)]">
+                <IconPill size={12} /> {sp.name.replace(/\s*\(.*\)/, "")} <span className="num text-[var(--color-dim)]">{fmtDose(sp.dose, sp.unit)}</span>
+              </span>
+            ))}
+          </div>
+        )}
         <div className="mt-3">
           <MiniSplit m={s.macros} />
           <div className="mt-2">
@@ -621,4 +630,9 @@ function TimeTap({ value, onChange, label }: { value: string | null; onChange: (
       aria-label={label}
     />
   );
+}
+
+function fmtDose(d: number, unit: string) {
+  if (unit === "capsule" || unit === "scoop") return `${d} ${unit}${d === 1 ? "" : "s"}`;
+  return `${d >= 1000 && unit === "IU" ? d.toLocaleString() : d} ${unit}`;
 }

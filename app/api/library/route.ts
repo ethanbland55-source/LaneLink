@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { ensureSchema, sql } from "@/lib/db";
 import { requireUser } from "@/lib/session";
-import { ensureLibrary, listFoods, listRecipes } from "@/lib/library";
+import { ensureLibrary, listFoods, listRecipes, listSupps } from "@/lib/library";
 import { ALL_SLOTS } from "@/lib/day";
 import { profileFor } from "@/lib/foods";
 
@@ -12,13 +12,20 @@ const n = (v: unknown, lo = 0, hi = 5000) => {
   return Number.isFinite(x) ? Math.max(lo, Math.min(hi, x)) : null;
 };
 
+async function all(userId: number) {
+  const [foods, recipes, supplements] = await Promise.all([listFoods(userId), listRecipes(userId), listSupps(userId)]);
+  return { foods, recipes, supplements };
+}
+
+const UNITS = ["g", "mg", "mcg", "IU", "capsule", "scoop", "ml"];
+const TIMINGS = ["anytime", "with_food", "pre_session", "post_session", "evening"];
+
 export async function GET() {
   await ensureSchema();
   const who = await requireUser();
   if ("res" in who) return who.res;
   await ensureLibrary(who.id);
-  const [foods, recipes] = await Promise.all([listFoods(who.id), listRecipes(who.id)]);
-  return NextResponse.json({ foods, recipes });
+  return NextResponse.json(await all(who.id));
 }
 
 function cleanItems(raw: unknown) {
@@ -67,11 +74,26 @@ export async function POST(req: Request) {
         values (${who.id}, ${name}, ${slots}, ${JSON.stringify(items)}::jsonb, ${!!b.favourite},
                 coalesce((select max(sort_order)+1 from recipes where user_id=${who.id}), 0))`;
     }
+  } else if (b.type === "supp") {
+    const name = String(b.name ?? "").trim().slice(0, 60);
+    if (!name) return NextResponse.json({ error: "Give it a name." }, { status: 400 });
+    const unit = UNITS.includes(b.unit) ? b.unit : "g";
+    const timing = TIMINGS.includes(b.timing) ? b.timing : "anytime";
+    const slot = (ALL_SLOTS as string[]).includes(b.slot) ? b.slot : null;
+    const dose = n(b.dose, 0, 100000) ?? 0;
+    const m = { kcal: n(b.kcal, 0, 2000) ?? 0, protein: n(b.protein, 0, 200) ?? 0, carbs: n(b.carbs, 0, 300) ?? 0, fat: n(b.fat, 0, 200) ?? 0 };
+    if (b.id) {
+      await sql`update supplements set name=${name}, dose=${dose}, unit=${unit}, timing=${timing}, slot=${slot}, training_only=${!!b.trainingOnly},
+        kcal=${m.kcal}, protein=${m.protein}, carbs=${m.carbs}, fat=${m.fat} where id=${Number(b.id)} and user_id=${who.id}`;
+    } else {
+      await sql`insert into supplements (user_id, name, dose, unit, timing, slot, training_only, kcal, protein, carbs, fat, sort_order)
+        values (${who.id}, ${name}, ${dose}, ${unit}, ${timing}, ${slot}, ${!!b.trainingOnly}, ${m.kcal}, ${m.protein}, ${m.carbs}, ${m.fat},
+                coalesce((select max(sort_order)+1 from supplements where user_id=${who.id}), 0))`;
+    }
   } else {
     return NextResponse.json({ error: "Unknown type" }, { status: 400 });
   }
-  const [foods, recipes] = await Promise.all([listFoods(who.id), listRecipes(who.id)]);
-  return NextResponse.json({ foods, recipes });
+  return NextResponse.json(await all(who.id));
 }
 
 export async function DELETE(req: Request) {
@@ -84,9 +106,10 @@ export async function DELETE(req: Request) {
     const used = (await sql`select id, name from recipes where user_id=${who.id} and items @> ${JSON.stringify([{ foodId: id }])}::jsonb`) as any[];
     if (used.length) return NextResponse.json({ error: `Used in ${used.map((r) => r.name).join(", ")} — take it out of those first.` }, { status: 400 });
     await sql`delete from foods where id=${id} and user_id=${who.id}`;
+  } else if (u.get("type") === "supp") {
+    await sql`delete from supplements where id=${id} and user_id=${who.id}`;
   } else {
     await sql`delete from recipes where id=${id} and user_id=${who.id}`;
   }
-  const [foods, recipes] = await Promise.all([listFoods(who.id), listRecipes(who.id)]);
-  return NextResponse.json({ foods, recipes });
+  return NextResponse.json(await all(who.id));
 }

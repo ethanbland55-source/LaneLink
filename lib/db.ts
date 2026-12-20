@@ -35,7 +35,7 @@ let schemaReady: Promise<void> | null = null;
  * a database stamped with an older number runs the whole migration again, and
  * every statement in it is `if not exists`, so running it again is harmless.
  */
-const SCHEMA_VERSION = "2026-12-20.1-lane";
+const SCHEMA_VERSION = "2026-12-20.2-supps";
 
 /**
  * Creates the tables if they don't exist, adds any columns a newer version
@@ -635,6 +635,11 @@ async function createSchema() {
     created_at timestamptz not null default now(),
     last_used  timestamptz
   )`;
+
+  // Supplements on the day's timeline: which meal they go with (null = by timing),
+  // and whether they're only for training days.
+  await sql`alter table supplements add column if not exists slot text`;
+  await sql`alter table supplements add column if not exists training_only boolean not null default false`;
 
   // --- Profile additions ---------------------------------------------------
   // focus: what the plan is prioritising right now (perform | balanced | lean),

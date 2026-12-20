@@ -4,7 +4,7 @@
  */
 
 import { sql } from "./db";
-import { ensureLibrary, listFoods, listRecipes } from "./library";
+import { ensureLibrary, listFoods, listRecipes, listSupps } from "./library";
 import { planDay, kindDef, DEFAULT_SWIM, DEFAULT_GYM, type Body, type DayKind, type DayPlan, type Focus, type Session, type Slot, type Treat } from "./day";
 import { coach, type CoachOut } from "./coach";
 import { isScan, trendLine, type WeighIn } from "./trend";
@@ -268,7 +268,7 @@ export type Today = {
 
 export async function buildToday(userId: number, day: string): Promise<Today> {
   await ensureLibrary(userId);
-  const [p, entries, meets, overrides, history, row, foods, recipes, swims] = await Promise.all([
+  const [p, entries, meets, overrides, history, row, foods, recipes, swims, supps] = await Promise.all([
     readProfile(userId),
     readEntries(userId),
     readMeets(userId),
@@ -278,6 +278,7 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
     listFoods(userId),
     listRecipes(userId),
     readSwims(userId, day, day),
+    listSupps(userId),
   ]);
 
   const sd = swimDay(day, meets);
@@ -342,6 +343,7 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
         choices: row.choices,
         seed: Math.floor(Date.parse(day) / 86400000),
         treat: row.treat ?? null,
+        supplements: supps,
       });
   if (plan) for (const s of plan.slots) if (row.times[s.slot]) s.at = row.times[s.slot]!;
 

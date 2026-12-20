@@ -110,3 +110,41 @@ export async function listRecipes(userId: number): Promise<Recipe[]> {
   const rows = (await sql`select * from recipes where user_id = ${userId} order by sort_order, id`) as any[];
   return rows.map(toRecipe);
 }
+
+/* ---------------- Supplements ---------------------------------------- */
+
+export type Supp = {
+  id: number;
+  name: string;
+  dose: number;
+  unit: string;
+  timing: "anytime" | "with_food" | "pre_session" | "post_session" | "evening";
+  slot: Slot | null;
+  trainingOnly: boolean;
+  kcal: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+};
+
+export function toSupp(r: any): Supp {
+  const timing = ["anytime", "with_food", "pre_session", "post_session", "evening"].includes(r.timing) ? r.timing : "anytime";
+  return {
+    id: Number(r.id),
+    name: String(r.name),
+    dose: Number(r.dose) || 0,
+    unit: String(r.unit ?? "g"),
+    timing,
+    slot: (ALL_SLOTS as string[]).includes(r.slot) ? (r.slot as Slot) : null,
+    trainingOnly: !!r.training_only,
+    kcal: Number(r.kcal) || 0,
+    protein: Number(r.protein) || 0,
+    carbs: Number(r.carbs) || 0,
+    fat: Number(r.fat) || 0,
+  };
+}
+
+export async function listSupps(userId: number): Promise<Supp[]> {
+  const rows = (await sql`select * from supplements where user_id = ${userId} order by sort_order, id`) as any[];
+  return rows.map(toSupp);
+}

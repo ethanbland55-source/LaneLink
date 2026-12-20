@@ -75,7 +75,7 @@ export default function Me() {
         </Field>
       </Card>
 
-      <Card title="Scale — automatic">
+      <Card title="Daily weight from Apple Health (optional)">
         <ol className="list-decimal space-y-1.5 pl-5 text-[0.82rem] text-[var(--color-mut)]">
           <li>Fitdays → Me → Apple Health → turn on.</li>
           <li>
