@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseReport } from "../lib/fitdaysreport";
 let fail = 0;
 const eq = (n: string, a: unknown, b: unknown) => { if (JSON.stringify(a) !== JSON.stringify(b)) { fail++; console.log("FAIL", n, JSON.stringify(a), "want", JSON.stringify(b)); } };
-const page = readFileSync(process.argv[2] ?? "bench/fixtures/fitdays-report.txt", "utf8");
+const page = readFileSync(process.argv[2] ?? "bench/fixtures/fitdays-report.txt", "utf8") /* OCR text of a real report; kept out of git */;
 const r = parseReport(page, {
   fatL: "0.4 kg\n53.1 %\nLow\n5.0 kg\n105.2 %\nStandard\n1.8 kg\n94.2 %\nStandard",
   fatR: "0.4 kg\n53.8 %\nLow\n1.8 kg\n94.5 %\nStandard",

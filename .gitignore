@@ -5,3 +5,7 @@ node_modules
 .vercel
 *.tsbuildinfo
 next-env.d.ts
+
+# OCR language data and personal test fixtures
+*.traineddata
+bench/fixtures/
