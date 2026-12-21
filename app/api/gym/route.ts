@@ -106,16 +106,7 @@ export async function POST(req: Request) {
     const cur = await state(who.id, pick);
     if (!cur.active) {
       await sql`insert into gym_workouts (user_id, day, session, mode) values (${who.id}, ${today}, ${cur.session}, ${cur.mode})`;
-      // Tell the day it has a gym session in it.
-      const dp = (await sql`select kind, sessions from day_plans where user_id=${who.id} and day=${today}`) as any[];
-      const at = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
-      if (!dp[0]) {
-        await sql`insert into day_plans (user_id, day, kind, sessions) values (${who.id}, ${today}, 'gym', ${JSON.stringify([{ type: "gym", at }])}::jsonb)`;
-      } else if (!["gym", "swim_gym", "double_gym"].includes(dp[0].kind)) {
-        const kind = dp[0].kind === "swim" ? "swim_gym" : dp[0].kind === "double" ? "double_gym" : "gym";
-        const sessions = [...((dp[0].sessions ?? []) as any[]).filter((s) => s.type === "swim"), { type: "gym", at }];
-        await sql`update day_plans set kind=${kind}, sessions=${JSON.stringify(sessions)}::jsonb where user_id=${who.id} and day=${today}`;
-      }
+      // Today's plan is left alone: the day you set in the morning stays as it is.
     }
     return NextResponse.json(await state(who.id));
   }
@@ -145,6 +136,17 @@ export async function POST(req: Request) {
     // A workout with nothing logged was a mis-tap: remove it so the rotation doesn't move.
     const n = (await sql`select count(*)::int as n from gym_sets where workout_id=${Number(b.workoutId)} and user_id=${who.id}`) as any[];
     if (!n[0]?.n) await sql`delete from gym_workouts where id=${Number(b.workoutId)} and user_id=${who.id}`;
+    return NextResponse.json(await state(who.id));
+  }
+
+  if (b.action === "cancel") {
+    // Throw the workout away with its sets; the rotation doesn't move.
+    const wid = Number(b.workoutId);
+    const w = (await sql`select id from gym_workouts where id=${wid} and user_id=${who.id} and ended_at is null`) as any[];
+    if (w[0]) {
+      await sql`delete from gym_sets where workout_id=${wid} and user_id=${who.id}`;
+      await sql`delete from gym_workouts where id=${wid} and user_id=${who.id}`;
+    }
     return NextResponse.json(await state(who.id));
   }
 

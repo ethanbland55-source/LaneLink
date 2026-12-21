@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Hero, Spinner, fmtDay } from "../ui/bits";
-import { IconCheck, IconPlay, IconTimer } from "../ui/icons";
+import { IconCheck, IconClose, IconPlay, IconTimer } from "../ui/icons";
+import { Sheet } from "../ui/sheet";
 import { restState, type RestWindow } from "@/lib/rest";
 import type { SessionId } from "@/lib/gymplan";
 
@@ -167,11 +168,17 @@ function useNow(ms = 1000) {
 
 function Workout({ s, post, busy }: { s: State; post: (b: any) => Promise<void>; busy: boolean }) {
   const now = useNow();
-  const [rest, setRest] = useState<{ from: number; w: RestWindow; next: string } | null>(null);
+  const [rest, setRest] = useState<{ from: number; w: RestWindow; next: string; manual: boolean } | null>(null);
+  const [cancel, setCancel] = useState(false);
   const pendingRest = useRef<number | null>(null);
+  // A rest started by hand and just ended: the next tick is a set you forgot to log, not a new one.
+  const catchUp = useRef<number>(0);
+  const lastLog = useRef<number>(0);
+  const lastRestEnd = useRef<number>(0);
   const elapsed = (now - Date.parse(s.active!.startedAt)) / 1000;
   const total = s.exercises.reduce((a, e) => a + e.sets, 0);
   const done = s.exercises.reduce((a, e) => a + e.done.length, 0);
+  const current = s.exercises.find((e) => e.done.length < e.sets);
 
   useEffect(() => {
     document.body.dataset.focus = "1";
@@ -180,32 +187,48 @@ function Workout({ s, post, busy }: { s: State; post: (b: any) => Promise<void>;
     };
   }, []);
 
-  async function logSet(e: Ex, setNo: number, weightKg: number | null, reps: number) {
-    const restSec = pendingRest.current;
-    pendingRest.current = null;
-    await post({ action: "set", workoutId: s.active!.id, exerciseId: e.exerciseId, setNo, reps, weightKg, restSec });
-    // What's next: the next set of this exercise, or the next exercise.
+  function nextAfter(e: Ex, setNo: number) {
     const idx = s.exercises.indexOf(e);
-    const next = setNo < e.sets ? `${e.name} · set ${setNo + 1}` : s.exercises[idx + 1] ? s.exercises[idx + 1].name : null;
-    if (next) setRest({ from: Date.now(), w: e.rest, next });
+    return setNo < e.sets ? `${e.name} · set ${setNo + 1}` : s.exercises[idx + 1] ? s.exercises[idx + 1].name : null;
+  }
+
+  function startRest() {
+    const e = current;
+    const lastDone = e ? e.done.length : 0;
+    // If you're resting, you've just done the next set of the current exercise.
+    const next = e ? nextAfter(e, lastDone + 1) ?? "" : "";
+    // Logged a set since the last rest? Then this is just the timer reopened, not a forgotten set.
+    const forgot = lastLog.current <= lastRestEnd.current;
+    setRest({ from: Date.now(), w: e?.rest ?? { min: 120, ideal: 180, max: 240 }, next: forgot ? next : e ? `${e.name} · set ${lastDone + 1}` : "", manual: forgot });
+  }
+
+  async function logSet(e: Ex, setNo: number, weightKg: number | null, reps: number) {
+    const late = Date.now() - catchUp.current < 120_000;
+    catchUp.current = 0;
+    lastLog.current = Date.now();
+    const restSec = late ? null : pendingRest.current;
+    if (!late) pendingRest.current = null;
+    await post({ action: "set", workoutId: s.active!.id, exerciseId: e.exerciseId, setNo, reps, weightKg, restSec });
+    const next = nextAfter(e, setNo);
+    if (next && !late) setRest({ from: Date.now(), w: e.rest, next, manual: false });
   }
 
   return (
     <div className="space-y-4">
       <header className="sticky top-0 z-20 -mx-4 px-4 pb-3 pt-3 safe-t glass sm:-mx-6 sm:px-6" style={{ borderTop: 0, borderLeft: 0, borderRight: 0 }}>
-        <div className="flex items-center justify-between">
-          <div>
-            <div className="eyebrow">
-              {s.session} · {s.sessionName}
+        <div className="flex items-center gap-3">
+          <button className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/5 text-[var(--color-mut)]" onClick={() => (done ? setCancel(true) : post({ action: "cancel", workoutId: s.active!.id }))} aria-label="Cancel workout">
+            <IconClose size={18} />
+          </button>
+          <div className="min-w-0 flex-1">
+            <div className="eyebrow truncate">
+              {s.session} · {s.sessionName} · {done}/{total} sets
             </div>
-            <div className="display num text-[2rem]">{fmt(elapsed)}</div>
+            <div className="display num text-[2rem] leading-tight">{fmt(elapsed)}</div>
           </div>
-          <div className="text-right">
-            <div className="num text-sm font-extrabold">
-              {done}/{total}
-            </div>
-            <div className="eyebrow">sets</div>
-          </div>
+          <button className="btn btn-hot h-12 shrink-0 px-4 text-sm" onClick={startRest} aria-label="Start rest timer">
+            <IconTimer size={18} /> Rest
+          </button>
         </div>
         <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/5">
           <div className="h-full rounded-full" style={{ width: `${(done / Math.max(1, total)) * 100}%`, background: "linear-gradient(90deg,var(--a1),var(--a2))", transition: "width .5s" }} />
@@ -216,14 +239,30 @@ function Workout({ s, post, busy }: { s: State; post: (b: any) => Promise<void>;
         <ExerciseCard key={e.exerciseId} e={e} i={i} onLog={logSet} onUnlog={(n) => post({ action: "unset", workoutId: s.active!.id, exerciseId: e.exerciseId, setNo: n })} />
       ))}
 
-      <div className="grid grid-cols-[auto_1fr] gap-2 pt-2">
-        <button className="btn h-14" onClick={() => setRest({ from: Date.now(), w: { min: 120, ideal: 180, max: 240 }, next: "" })} aria-label="Start rest timer">
-          <IconTimer />
-        </button>
-        <button className="btn btn-hot h-14 text-base" disabled={busy} onClick={() => post({ action: "end", workoutId: s.active!.id })}>
-          Finish workout
-        </button>
-      </div>
+      <button className="btn btn-hot h-14 w-full text-base" disabled={busy} onClick={() => post({ action: "end", workoutId: s.active!.id })}>
+        Finish workout
+      </button>
+
+      <Sheet open={cancel} onClose={() => setCancel(false)} title="Cancel workout?">
+        <p className="text-sm text-[var(--color-mut)]">
+          The {done} logged set{done === 1 ? "" : "s"} will be deleted and {s.session} stays next.
+        </p>
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <button className="btn h-12" onClick={() => setCancel(false)}>
+            Keep going
+          </button>
+          <button
+            className="btn h-12 text-[var(--color-warn)]"
+            disabled={busy}
+            onClick={async () => {
+              await post({ action: "cancel", workoutId: s.active!.id });
+              setCancel(false);
+            }}
+          >
+            Delete it
+          </button>
+        </div>
+      </Sheet>
 
       {rest && (
         <RestOverlay
@@ -232,6 +271,8 @@ function Workout({ s, post, busy }: { s: State; post: (b: any) => Promise<void>;
           next={rest.next}
           onClose={(sec) => {
             pendingRest.current = sec;
+            catchUp.current = rest.manual ? Date.now() : 0;
+            lastRestEnd.current = Date.now();
             setRest(null);
           }}
         />

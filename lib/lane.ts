@@ -285,13 +285,17 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
     readSwims(userId, addDays(day, -28), day),
     listSupps(userId),
   ]);
+  // A day is sized from what was known before it began: today's weigh-in counts from tomorrow,
+  // so meals you've already eaten never get re-portioned under you.
+  const settled = entries.filter((e) => e.day < day);
+  const basis = settled.length ? settled : entries;
   const todaySwims = swims.filter((w) => w.day === day);
   const pastSwims = swims.filter((w) => w.day < day);
 
   const sd = swimDay(day, meets);
   const protect = protectsFuel(sd);
   const c = coach({
-    entries,
+    entries: basis,
     today: day,
     focus: p.focus,
     focusAuto: p.focusAuto,
@@ -353,7 +357,7 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
     return { type: "gym", at: s.at, minutes: null, session: gym.session, logged: false };
   });
 
-  const body = bodyFrom(p, entries, day);
+  const body = bodyFrom(p, basis, day);
   const wholeTreat = row.treat?.whole;
   const plan = wholeTreat
     ? null
