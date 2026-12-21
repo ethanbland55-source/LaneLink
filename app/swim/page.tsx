@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Hero, Segmented, Spinner, fmtDay, addDaysClient } from "../ui/bits";
 import { Sheet } from "../ui/sheet";
-import { IconCamera, IconCopy, IconPlus, IconCheck } from "../ui/icons";
+import { IconCamera, IconClose, IconCopy, IconPlus, IconCheck } from "../ui/icons";
 import { readImage } from "../ui/ocr";
 import { parseSet, formatSet, toTSV, type ParsedSet, type SetNode, type Zone } from "@/lib/swimset";
 import type { SwimRow } from "@/lib/lane";
@@ -358,8 +358,16 @@ function Editor({ init, onSaved }: { init: Partial<SwimRow>; onSaved: () => void
   return (
     <div className="space-y-4">
       <div className="flex gap-2">
-        <Segmented className="flex-1" options={[{ value: "am", label: "AM" }, { value: "pm", label: "PM" }]} value={slot} onChange={setSlot} />
-        <input type="time" className="field w-[7.5rem] [color-scheme:dark]" value={at} onChange={(e) => setAt(e.target.value)} aria-label="Start time" />
+        <Segmented className="min-w-0 flex-1" options={[{ value: "am", label: "AM" }, { value: "pm", label: "PM" }]} value={slot} onChange={setSlot} />
+        <label className="relative flex h-[46px] w-[7.5rem] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[var(--color-line)] bg-black/35">
+          <span className={`num text-sm font-bold ${at ? "" : "text-[var(--color-dim)]"}`}>{at || "Start time"}</span>
+          <input type="time" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" value={at} onChange={(e) => setAt(e.target.value)} aria-label="Start time" />
+          {at && (
+            <button className="relative z-10 grid h-5 w-5 place-items-center rounded-full bg-white/10 text-[var(--color-mut)]" onClick={(e) => { e.preventDefault(); setAt(""); }} aria-label="Clear start time">
+              <IconClose size={10} />
+            </button>
+          )}
+        </label>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -372,14 +380,16 @@ function Editor({ init, onSaved }: { init: Partial<SwimRow>; onSaved: () => void
           <input ref={file} type="file" accept="image/*" capture="environment" hidden onChange={(e) => photo(e.target.files)} />
           <textarea
             ref={ta}
-            className="field num min-h-[220px] font-mono text-[15px] leading-relaxed"
+            className="field num font-mono text-[15px] leading-relaxed"
+            rows={Math.max(5, raw.split("\n").length + 1)}
+            style={{ height: "auto", resize: "none" }}
             placeholder={"WU 400 free\nMain 3 x (4 x 100 @1:30 desc, 200 easy)\n8 x 50 sprint @1:00\nCD 200"}
             value={raw}
             onChange={(e) => setRaw(e.target.value)}
             spellCheck={false}
             autoCapitalize="none"
           />
-          <div className="scroll-x mt-2 flex gap-1.5">
+          <div className="mt-2 flex flex-wrap gap-1.5">
             {QUICK.map((q) => (
               <button key={q} className="chip shrink-0" onClick={() => insert(q)}>
                 {q.trim()}

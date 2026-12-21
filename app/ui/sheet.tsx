@@ -30,7 +30,9 @@ export function Sheet({
     window.addEventListener("keydown", k);
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    document.body.dataset.sheet = "1";
     return () => {
+      delete document.body.dataset.sheet;
       window.removeEventListener("keydown", k);
       document.body.style.overflow = prev;
     };

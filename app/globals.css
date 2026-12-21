@@ -407,3 +407,5 @@ input[type="time"]::-webkit-date-and-time-value {
 }
 /* Chips never grow past their row; long labels truncate instead. */
 .chip { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The dock shows through a glass sheet; hide it while one is open. */
+body[data-sheet="1"] .dock { display: none; }
