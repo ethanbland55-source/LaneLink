@@ -35,7 +35,7 @@ let schemaReady: Promise<void> | null = null;
  * a database stamped with an older number runs the whole migration again, and
  * every statement in it is `if not exists`, so running it again is harmless.
  */
-const SCHEMA_VERSION = "2026-12-21.2-fduser";
+const SCHEMA_VERSION = "2026-12-21.3-imp";
 
 /**
  * Creates the tables if they don't exist, adds any columns a newer version
@@ -668,6 +668,8 @@ async function createSchema() {
   await sql`alter table weigh_ins add column if not exists derived text[] not null default '{}'`;
   // A Fitdays account can hold several people; only this one's readings are yours.
   await sql`alter table fitdays_link add column if not exists account_user_id text`;
+  // Raw bioimpedance per segment from the Fitdays report: { khz20: [RA, LA, TR, RL, LL], khz100: [...] } in ohms.
+  await sql`alter table weigh_ins add column if not exists impedance jsonb`;
 
   // --- Profile additions ---------------------------------------------------
   // focus: what the plan is prioritising right now (perform | balanced | lean),

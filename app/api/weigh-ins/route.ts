@@ -190,9 +190,11 @@ export async function PUT(req: Request) {
   }
 
   const method = bfPct == null ? null : "scan";
+  const okImp = (a: unknown) => Array.isArray(a) && a.length === 5 && a.every((n) => Number.isFinite(Number(n)) && Number(n) > 0 && Number(n) < 2000);
+  const imp = b.impedance && okImp(b.impedance.khz20) && okImp(b.impedance.khz100) ? JSON.stringify({ khz20: b.impedance.khz20.map(Number), khz100: b.impedance.khz100.map(Number) }) : null;
   // Worked-out values stay marked as such unless this save changed them.
   const prev = ((await sql`select * from weigh_ins where user_id=${who.id} and day=${day}`) as any[])[0];
-  const stillDerived = ((prev?.derived as string[]) ?? []).filter((k) => prev[k] != null && (x as any)[k] != null && Number(prev[k]) === Number((x as any)[k]));
+  const stillDerived = b.measured === true ? [] : ((prev?.derived as string[]) ?? []).filter((k) => prev[k] != null && (x as any)[k] != null && Number(prev[k]) === Number((x as any)[k]));
   const rows = await sql`
     insert into weigh_ins (user_id, day, weight_kg, tag, at_time, bf_pct, bf_method, note,
                            muscle_kg, water_pct, bone_kg, visceral_fat, subq_fat_pct,
@@ -218,13 +220,15 @@ export async function PUT(req: Request) {
       seg_tr_muscle_kg = ${x.seg_tr_muscle_kg}, seg_tr_fat_kg = ${x.seg_tr_fat_kg},
       seg_ll_muscle_kg = ${x.seg_ll_muscle_kg}, seg_ll_fat_kg = ${x.seg_ll_fat_kg},
       seg_rl_muscle_kg = ${x.seg_rl_muscle_kg}, seg_rl_fat_kg = ${x.seg_rl_fat_kg},
-      derived = ${stillDerived}::text[]
+      derived = ${stillDerived}::text[],
+      impedance = coalesce(${imp}::jsonb, weigh_ins.impedance)
     returning to_char(day, 'YYYY-MM-DD') as day, weight_kg, tag, at_time, bf_pct, bf_method, note,
               muscle_kg, water_pct, bone_kg, visceral_fat, subq_fat_pct, skeletal_pct,
               protein_pct, bmr_kcal, body_age,
               seg_la_muscle_kg, seg_la_fat_kg, seg_ra_muscle_kg, seg_ra_fat_kg,
               seg_tr_muscle_kg, seg_tr_fat_kg, seg_ll_muscle_kg, seg_ll_fat_kg,
               seg_rl_muscle_kg, seg_rl_fat_kg, derived`;
+  if (imp) await sql`update weigh_ins set impedance=${imp}::jsonb where user_id=${who.id} and day=${day}`;
   await deriveMissing(who.id).catch(() => {});
 
   /**

@@ -66,9 +66,13 @@ export async function POST(req: Request) {
     userId = account.id;
   }
 
-  const res = NextResponse.json({ ok: true, needsPattern: !(await hasPattern(userId)) });
+  // Re-use this phone's existing device if it still has one, instead of piling up new ones.
+  const jar = await cookies();
+  const known = await deviceFromCookie(body?.device ?? jar.get(DEVICE_COOKIE)?.value).catch(() => null);
+  const deviceKey = known && known.userId === userId ? String(body?.device ?? jar.get(DEVICE_COOKIE)?.value) : await enrolDevice(userId, label);
+  const res = NextResponse.json({ ok: true, needsPattern: !(await hasPattern(userId)), device: deviceKey });
   await setSession(res, userId);
-  setDevice(res, await enrolDevice(userId, label));
+  setDevice(res, deviceKey);
   return res;
 }
 

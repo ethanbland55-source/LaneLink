@@ -43,12 +43,14 @@ function Unlock() {
     });
     const d = await r.json().catch(() => ({}));
     if (r.ok) {
+      if (d.device) localStorage.setItem("lane_device", d.device);
       setState("good");
       setTimeout(() => router.replace(next), 260);
       return;
     }
     setState("bad");
     if (d.revoked) {
+      localStorage.removeItem("lane_device");
       setMsg(d.error || "Sign in with your password.");
       setTimeout(() => router.replace(`/login?next=${encodeURIComponent(next)}`), 1400);
       return;

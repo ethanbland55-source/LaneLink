@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PatternPad, type PadState } from "../ui/pattern-pad";
 import { APP_NAME, APP_TAGLINE } from "@/lib/brand";
@@ -22,6 +22,23 @@ function Login() {
   const [step, setStep] = useState<"creds" | "draw" | "confirm">("creds");
   const [first, setFirst] = useState<number[] | null>(null);
   const [pad, setPad] = useState<PadState>("idle");
+  const [checking, setChecking] = useState(true);
+
+  // If iOS dropped the cookie but this page still has its backup of the device
+  // key, put it back and go to the pattern instead of asking for the password.
+  useEffect(() => {
+    const key = localStorage.getItem("lane_device");
+    if (!key) return setChecking(false);
+    fetch("/api/auth/unlock", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ device: key }) })
+      .then((r) => {
+        if (r.ok) router.replace(`/unlock?next=${encodeURIComponent(next)}`);
+        else {
+          localStorage.removeItem("lane_device");
+          setChecking(false);
+        }
+      })
+      .catch(() => setChecking(false));
+  }, [router, next]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -30,11 +47,16 @@ function Login() {
     const r = await fetch("/api/auth", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(mode === "signup" ? { action: "signup", user, password, display_name: name || user } : { user, password }),
+      body: JSON.stringify(
+        mode === "signup"
+          ? { action: "signup", user, password, display_name: name || user, device: localStorage.getItem("lane_device") }
+          : { user, password, device: localStorage.getItem("lane_device") }
+      ),
     });
     const d = await r.json().catch(() => ({}));
     setBusy(false);
     if (!r.ok) return setErr(d.error || "That didn't work.");
+    if (d.device) localStorage.setItem("lane_device", d.device);
     if (d.needsPattern) setStep("draw");
     else router.replace(next);
   }
@@ -73,6 +95,8 @@ function Login() {
       setStep("draw");
     }, 800);
   }
+
+  if (checking) return <main className="min-h-[100dvh]" />;
 
   return (
     <main className="grid min-h-[100dvh] place-items-center px-6 safe-t safe-b">

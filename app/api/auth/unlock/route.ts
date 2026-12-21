@@ -37,7 +37,7 @@ export async function POST(req: Request) {
 
   const r = await tryUnlock(dev, pattern);
   if (r.ok) {
-    const res = NextResponse.json({ ok: true });
+    const res = NextResponse.json({ ok: true, device: raw });
     await setSession(res, r.userId);
     setDevice(res, raw!); // refresh the 400-day clock
     return res;
@@ -47,5 +47,20 @@ export async function POST(req: Request) {
     { status: 401 }
   );
   if (r.revoked) clearDevice(res);
+  return res;
+}
+
+/**
+ * Put the device cookie back from the page's own backup copy. iOS can drop
+ * cookies (private tabs, in-app browsers, storage clean-ups) while the page's
+ * storage survives; without this every open would need the password again.
+ */
+export async function PUT(req: Request) {
+  await ensureSchema();
+  const body = (await req.json().catch(() => ({}))) as any;
+  const dev = await deviceFromCookie(typeof body?.device === "string" ? body.device : null);
+  if (!dev) return NextResponse.json({ ok: false }, { status: 401 });
+  const res = NextResponse.json({ ok: true });
+  setDevice(res, body.device);
   return res;
 }

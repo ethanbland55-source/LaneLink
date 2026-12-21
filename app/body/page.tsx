@@ -1,13 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { parseExportText, parseTable, type ExportRow } from "@/lib/fitdaysexport";
-import { readXlsx } from "../ui/xlsx";
+import { imageFromClipboard, readReport } from "../ui/report";
 import { Hero, Spinner, fmtDay } from "../ui/bits";
 import { Sheet } from "../ui/sheet";
-import { IconCamera, IconPlus } from "../ui/icons";
-import { readImage } from "../ui/ocr";
-import { parseFitdays, type ScanFields } from "@/lib/fitdays";
+import { IconPlus } from "../ui/icons";
 import { SCAN_METRICS, SEGMENTS } from "@/lib/scan";
 
 type Row = Record<string, any> & { day: string; weight_kg: number | null; bf_pct: number | null; at_time: string | null };
@@ -257,60 +254,77 @@ const SCAN_KEYS = SCAN_METRICS.map((m) => m.key);
 const SEG_KEYS = SEG_ORDER.flatMap((s) => [`seg_${s}_muscle_kg`, `seg_${s}_fat_kg`]);
 
 function LogForm({ init, onSaved }: { init: Partial<Row>; onSaved: () => void }) {
-  const [imp, setImp] = useState(false);
   const [f, setF] = useState<Record<string, any>>(() => ({ ...init }));
   const [scan, setScan] = useState(init.bf_pct != null);
   const [busy, setBusy] = useState(false);
   const [ocr, setOcr] = useState<{ p: number } | null>(null);
   const [msg, setMsg] = useState("");
   const file = useRef<HTMLInputElement>(null);
+  const readFromReport = useRef(false);
 
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement>) => setF((x) => ({ ...x, [k]: e.target.value }));
 
-  async function fromShot(files: FileList | null) {
-    if (!files?.length) return;
+  async function fromReport(blob: Blob | null | undefined) {
+    if (!blob) return setMsg("No image on the clipboard — copy the report in Fitdays first.");
     setMsg("");
-    const found: ScanFields = {};
-    for (const fl of Array.from(files)) {
-      setOcr({ p: 0 });
-      try {
-        const text = await readImage(fl, (p) => setOcr({ p }));
-        Object.assign(found, Object.fromEntries(Object.entries(parseFitdays(text)).filter(([k]) => !(k in found))));
-      } catch {
-        setMsg("Couldn't read that image.");
-      }
+    setOcr({ p: 0 });
+    try {
+      const r = await readReport(blob, (p) => setOcr({ p }));
+      const n = Object.keys(r.values).length;
+      if (!n) return setMsg("That doesn't look like a Fitdays report.");
+      setScan(r.values.bf_pct != null);
+      setF((x) => ({ ...x, ...(r.day ? { day: r.day } : {}), ...(r.time ? { at_time: r.time } : {}), ...r.values, impedance: r.impedance }));
+      readFromReport.current = true;
+      setMsg(`${n} values read — check them, then save.`);
+    } catch {
+      setMsg("Couldn't read that image.");
+    } finally {
+      setOcr(null);
     }
-    setOcr(null);
-    const n = Object.keys(found).length;
-    if (!n) return setMsg("No numbers found — try a sharper screenshot.");
-    if (found.bf_pct != null) setScan(true);
-    setF((x) => ({ ...x, ...found }));
-    setMsg(`${n} values read — check them, then save.`);
+  }
+
+  // Ctrl/Cmd+V with the sheet open does the same as the button.
+  useEffect(() => {
+    const on = (e: ClipboardEvent) => {
+      const img = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
+      if (img) {
+        e.preventDefault();
+        fromReport(img);
+      }
+    };
+    document.addEventListener("paste", on);
+    return () => document.removeEventListener("paste", on);
+  });
+
+  async function paste() {
+    try {
+      await fromReport(await imageFromClipboard());
+    } catch (e: any) {
+      setMsg(e?.message === "pdf" ? "That's a PDF — in Fitdays, copy or share the report as an image." : "Allow paste, then try again.");
+    }
   }
 
   async function save() {
     setBusy(true);
     const body: Record<string, any> = { day: f.day, at_time: f.at_time || null, weight_kg: f.weight_kg === "" || f.weight_kg == null ? null : Number(f.weight_kg) };
     if (scan) for (const k of [...SCAN_KEYS, ...SEG_KEYS]) body[k] = f[k] === "" || f[k] == null ? null : Number(f[k]);
+    if (scan && f.impedance) body.impedance = f.impedance;
+    if (readFromReport.current) body.measured = true;
     else body.bf_pct = null;
     await fetch("/api/weigh-ins", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     setBusy(false);
     onSaved();
   }
 
-  if (imp) return <ImportBox onDone={onSaved} onBack={() => setImp(false)} />;
-
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-2">
-        <button className="btn" onClick={() => file.current?.click()} disabled={!!ocr}>
-          <IconCamera size={18} /> {ocr ? `Reading… ${Math.round(ocr.p * 100)}%` : "Screenshots"}
-        </button>
-        <button className="btn" onClick={() => setImp(true)}>
-          Fitdays export
-        </button>
-      </div>
-      <input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => fromShot(e.target.files)} />
+      <button className="btn btn-hot h-14 w-full text-base" onClick={paste} disabled={!!ocr}>
+        {ocr ? `Reading report… ${Math.round(ocr.p * 100)}%` : "Paste Fitdays report"}
+      </button>
+      <button className="mx-auto block text-[0.75rem] font-bold text-[var(--color-dim)]" onClick={() => file.current?.click()} disabled={!!ocr}>
+        or choose the image
+      </button>
+      <input ref={file} type="file" accept="image/*" hidden onChange={(e) => fromReport(e.target.files?.[0])} />
       {msg && <p className="text-center text-[0.8rem] font-semibold text-[var(--color-mut)]">{msg}</p>}
 
       <div className="grid grid-cols-[1.45fr_1fr_1fr] gap-2">
@@ -368,71 +382,5 @@ function SegRow({ id, f, set }: { id: string; f: Record<string, any>; set: (k: s
       <input className="field num px-2" inputMode="decimal" placeholder="muscle" value={f[`seg_${id}_muscle_kg`] ?? ""} onChange={set(`seg_${id}_muscle_kg`)} />
       <input className="field num px-2" inputMode="decimal" placeholder="fat" value={f[`seg_${id}_fat_kg`] ?? ""} onChange={set(`seg_${id}_fat_kg`)} />
     </>
-  );
-}
-
-/** Paste the table from Fitdays' Export (or pick the file it saved). */
-function ImportBox({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
-  const [rows, setRows] = useState<ExportRow[] | null>(null);
-  const [text, setText] = useState("");
-  const [msg, setMsg] = useState("");
-  const [busy, setBusy] = useState(false);
-  const pick = useRef<HTMLInputElement>(null);
-
-  function fromText(t: string) {
-    setText(t);
-    const r = parseExportText(t);
-    setRows(r.length ? r : null);
-    setMsg(t.trim() && !r.length ? "No readings found in that." : "");
-  }
-  async function fromFile(f: File | undefined) {
-    if (!f) return;
-    try {
-      const r = /\.xlsx$/i.test(f.name) ? parseTable(await readXlsx(f)) : parseExportText(await f.text());
-      setRows(r.length ? r : null);
-      setMsg(r.length ? "" : "No readings found in that file.");
-    } catch {
-      setMsg("Couldn't read that file.");
-    }
-  }
-  async function go() {
-    if (!rows) return;
-    setBusy(true);
-    const r = await fetch("/api/weigh-ins/import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ rows }) });
-    const d = await r.json().catch(() => ({}));
-    setBusy(false);
-    if (!r.ok) return setMsg(d.error ?? "Import failed.");
-    onDone();
-  }
-  const days = rows ? [...new Set(rows.map((r) => r.day))].sort() : [];
-
-  return (
-    <div className="space-y-3">
-      <p className="text-[0.8rem] text-[var(--color-mut)]">Fitdays → history → ⋮ → Export. Paste the table here, or pick the file.</p>
-      <textarea
-        className="field min-h-[8rem] font-mono text-[0.72rem]"
-        placeholder="Paste here"
-        value={text}
-        onChange={(e) => fromText(e.target.value)}
-      />
-      <input ref={pick} type="file" accept=".xlsx,.csv,.txt,text/csv" hidden onChange={(e) => fromFile(e.target.files?.[0])} />
-      <button className="btn btn-sm w-full" onClick={() => pick.current?.click()}>
-        Pick file
-      </button>
-      {rows && (
-        <p className="text-[0.82rem] font-bold">
-          {rows.length} readings · {fmtDay(days[0], { day: "numeric", month: "short" })} – {fmtDay(days[days.length - 1], { day: "numeric", month: "short", year: "numeric" })}
-        </p>
-      )}
-      {msg && <p className="text-[0.8rem] font-semibold text-[var(--color-bad)]">{msg}</p>}
-      <div className="flex gap-2">
-        <button className="btn" onClick={onBack}>
-          Back
-        </button>
-        <button className="btn btn-hot flex-1" disabled={!rows || busy} onClick={go}>
-          {busy ? "Importing…" : "Import"}
-        </button>
-      </div>
-    </div>
   );
 }
