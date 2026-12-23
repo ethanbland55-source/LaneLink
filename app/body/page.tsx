@@ -35,7 +35,8 @@ export default function Body() {
   if (!rows) return <div className="grid min-h-[60vh] place-items-center"><Spinner /></div>;
 
   const now = new Date();
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(now);
+  // Days roll over at 3 a.m., like the rest of the app.
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(now.getTime() - 3 * 3600_000));
   const nowTime = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
 
   return (

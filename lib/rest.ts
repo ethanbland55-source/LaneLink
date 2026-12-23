@@ -62,3 +62,31 @@ export function restState(elapsedSec: number, w: RestWindow): "short" | "ready" 
   if (elapsedSec <= w.max) return "ready";
   return "long";
 }
+
+/**
+ * The rest after one particular set. The exercise window is the middle of the road; this
+ * shades it by what just happened:
+ *  - Position: early sets need less (about 90% after set 1), later sets more (110% before
+ *    the last one), as fatigue builds across sets (Willardson 2006 review; Grgic 2017).
+ *  - Workout fatigue: up to +8% by how far through the whole session you are.
+ *  - Missed reps: +10% per rep short of target, up to +25% — a sign recovery wasn't full.
+ *  - Load: heavier than suggested adds up to +15%; clearly lighter takes 5% off.
+ * The factor stays between 0.8 and 1.35 and times round to 5 s.
+ */
+export function restAfterSet(
+  w: RestWindow,
+  x: { setNo: number; sets: number; workoutFrac: number; reps?: number; target?: number; weightKg?: number | null; suggestKg?: number | null },
+): RestWindow {
+  // Between sets 1→2 … (n-1)→n, rising from 0.9 to 1.1; two-set exercises sit at 1.
+  let f = x.sets > 2 ? 0.9 + (0.2 * Math.min(x.setNo - 1, x.sets - 2)) / (x.sets - 2) : 1;
+  f += 0.08 * Math.max(0, Math.min(1, x.workoutFrac));
+  if (x.target && x.reps != null && x.reps < x.target) f += Math.min(0.25, 0.1 * (x.target - x.reps));
+  if (x.weightKg && x.suggestKg) {
+    const r = x.weightKg / x.suggestKg;
+    if (r > 1) f += Math.min(0.15, r - 1);
+    else if (r < 0.9) f -= 0.05;
+  }
+  f = Math.max(0.8, Math.min(1.35, f));
+  const r5 = (v: number) => Math.round((v * f) / 5) * 5;
+  return { min: r5(w.min), ideal: r5(w.ideal), max: r5(w.max) };
+}

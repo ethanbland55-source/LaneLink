@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Hero, Spinner, fmtDay } from "../ui/bits";
 import { IconCheck, IconClose, IconPlay, IconTimer } from "../ui/icons";
 import { Sheet } from "../ui/sheet";
-import { restState, type RestWindow } from "@/lib/rest";
+import { restAfterSet, restState, type RestWindow } from "@/lib/rest";
 import type { SessionId } from "@/lib/gymplan";
 
 type Ex = {
@@ -192,6 +192,22 @@ function Workout({ s, post, busy }: { s: State; post: (b: any) => Promise<void>;
     return setNo < e.sets ? `${e.name} · set ${setNo + 1}` : s.exercises[idx + 1] ? s.exercises[idx + 1].name : null;
   }
 
+  /** Rest after set `setNo` of `e`; after an exercise's last set, the next exercise's window. */
+  function restWindow(e: Ex, setNo: number, got?: { reps: number; weightKg: number | null }): RestWindow {
+    const idx = s.exercises.indexOf(e);
+    if (setNo >= e.sets && s.exercises[idx + 1]) return s.exercises[idx + 1].rest;
+    const d = got ?? e.done.find((x) => x.setNo === setNo);
+    return restAfterSet(e.rest, {
+      setNo,
+      sets: e.sets,
+      workoutFrac: (done + (got ? 1 : 0)) / Math.max(1, total),
+      reps: d?.reps,
+      target: e.reps,
+      weightKg: d?.weightKg ?? null,
+      suggestKg: e.suggest.weightKg,
+    });
+  }
+
   function startRest() {
     const e = current;
     const lastDone = e ? e.done.length : 0;
@@ -199,7 +215,8 @@ function Workout({ s, post, busy }: { s: State; post: (b: any) => Promise<void>;
     const next = e ? nextAfter(e, lastDone + 1) ?? "" : "";
     // Logged a set since the last rest? Then this is just the timer reopened, not a forgotten set.
     const forgot = lastLog.current <= lastRestEnd.current;
-    setRest({ from: Date.now(), w: e?.rest ?? { min: 120, ideal: 180, max: 240 }, next: forgot ? next : e ? `${e.name} · set ${lastDone + 1}` : "", manual: forgot });
+    const w = e ? (forgot ? restWindow(e, lastDone + 1, { reps: e.reps, weightKg: e.done[e.done.length - 1]?.weightKg ?? e.suggest.weightKg }) : restWindow(e, Math.max(1, lastDone))) : { min: 120, ideal: 180, max: 240 };
+    setRest({ from: Date.now(), w, next: forgot ? next : e ? `${e.name} · set ${lastDone + 1}` : "", manual: forgot });
   }
 
   async function logSet(e: Ex, setNo: number, weightKg: number | null, reps: number) {
@@ -210,7 +227,7 @@ function Workout({ s, post, busy }: { s: State; post: (b: any) => Promise<void>;
     if (!late) pendingRest.current = null;
     await post({ action: "set", workoutId: s.active!.id, exerciseId: e.exerciseId, setNo, reps, weightKg, restSec });
     const next = nextAfter(e, setNo);
-    if (next && !late) setRest({ from: Date.now(), w: e.rest, next, manual: false });
+    if (next && !late) setRest({ from: Date.now(), w: restWindow(e, setNo, { reps, weightKg }), next, manual: false });
   }
 
   return (
@@ -300,7 +317,7 @@ function ExerciseCard({ e, i, onLog, onUnlog }: { e: Ex; i: number; onLog: (e: E
       <div className="mt-3 space-y-2">
         <div className="grid grid-cols-[1.6rem_1fr_6.6rem_3rem] gap-2 text-center text-[0.62rem] font-bold uppercase tracking-wider text-[var(--color-dim)]">
           <span />
-          <span>{e.loaded ? "kg" : ""}</span>
+          <span>{e.loaded ? "kg" : "+ kg"}</span>
           <span>{e.perSide ? "reps / side" : "reps"}</span>
           <span />
         </div>
@@ -356,7 +373,7 @@ function SetRow({ e, n, onLog, onUnlog }: { e: Ex; n: number; onLog: (e: Ex, n: 
     <div>
       <div className="grid grid-cols-[1.6rem_1fr_6.6rem_3rem] items-center gap-2">
         <span className="display num text-center text-[var(--color-dim)]">{n}</span>
-        {e.loaded ? <Stepper value={w} onChange={setW} step={2.5} unit="kg" /> : <div className="text-center text-[0.75rem] font-bold text-[var(--color-dim)]">bodyweight</div>}
+        <Stepper value={w} onChange={setW} step={e.loaded ? 2.5 : 1.25} unit={e.loaded ? "kg" : "BW"} />
         <Stepper value={r} onChange={setR} step={1} unit="reps" />
         <button
           className="grid h-12 w-12 place-items-center rounded-2xl transition"
@@ -366,7 +383,7 @@ function SetRow({ e, n, onLog, onUnlog }: { e: Ex; n: number; onLog: (e: Ex, n: 
           onClick={async () => {
             if (done) return onUnlog(n);
             setSaving(true);
-            await onLog(e, n, e.loaded && w !== "" ? Number(w) : null, Number(r) || 0);
+            await onLog(e, n, w !== "" && Number(w) > 0 ? Number(w) : null, Number(r) || 0);
             setSaving(false);
           }}
         >
@@ -398,9 +415,15 @@ function RestOverlay({ from, w, next, onClose }: { from: number; w: RestWindow; 
       } catch {}
     }
   }, [st]);
-  const R = 120, C = 2 * Math.PI * R;
+  const R = 120, C = 2 * Math.PI * R, SW = 16;
   const frac = Math.min(1, t / w.max);
-  const mark = (v: number) => (v / w.max) * 360 - 90;
+  // A round cap pokes half the stroke past the arc's end; take it off so the
+  // tip reaches each mark exactly when the clock does.
+  const arc = Math.max(0.01, frac * C - SW / 2);
+  const tick = (v: number) => {
+    const a = (v / w.max) * 2 * Math.PI;
+    return { x1: 145 + (R - 13) * Math.cos(a), y1: 145 + (R - 13) * Math.sin(a), x2: 145 + (R + 13) * Math.cos(a), y2: 145 + (R + 13) * Math.sin(a) };
+  };
   return (
     <button
       className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-6 safe-t safe-b"
@@ -413,21 +436,19 @@ function RestOverlay({ from, w, next, onClose }: { from: number; w: RestWindow; 
       </div>
       <div className="relative grid place-items-center">
         <svg width="290" height="290" viewBox="0 0 290 290" style={{ transform: "rotate(-90deg)" }}>
-          <circle cx="145" cy="145" r={R} fill="none" stroke="rgba(255,255,255,.07)" strokeWidth="16" />
-          <circle cx="145" cy="145" r={R} fill="none" stroke={colour} strokeWidth="16" strokeLinecap="round" strokeDasharray={`${frac * C} ${C}`} style={{ transition: "stroke-dasharray .25s linear, stroke .6s", filter: `drop-shadow(0 0 14px ${colour})` }} />
+          <circle cx="145" cy="145" r={R} fill="none" stroke="rgba(255,255,255,.07)" strokeWidth={SW} />
+          <circle cx="145" cy="145" r={R} fill="none" stroke={colour} strokeWidth={SW} strokeLinecap="round" strokeDasharray={`${arc} ${C}`} style={{ transition: "stroke .6s", filter: `drop-shadow(0 0 14px ${colour})` }} />
+          {[w.min, w.ideal].map((v, i) => (
+            <line key={i} {...tick(v)} stroke="#fff" strokeWidth={3} strokeLinecap="round" opacity={i ? 0.9 : 0.55} />
+          ))}
         </svg>
-        {[w.min, w.ideal].map((v) => (
-          <span
-            key={v}
-            className="absolute h-4 w-1 rounded-full bg-white/70"
-            style={{ transform: `rotate(${mark(v) + 90}deg) translateY(-${R}px)`, transformOrigin: "center" }}
-          />
-        ))}
         <div className="absolute text-center">
           <div className="display num text-[4.6rem] leading-none" style={{ color: colour }}>
             {fmt(t)}
           </div>
-          <div className="num mt-2 text-sm font-bold text-[var(--color-mut)]">ideal {fmt(w.ideal)}</div>
+          <div className="num mt-2 text-sm font-bold text-[var(--color-mut)]">
+            go {fmt(w.min)} · best {fmt(w.ideal)}
+          </div>
         </div>
       </div>
       {next && (

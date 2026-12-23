@@ -1,5 +1,5 @@
 /** Run: npx tsx bench/rest.ts */
-import { restFor, restState } from "../lib/rest";
+import { restFor, restState, restAfterSet, REST_STRENGTH_5 } from "../lib/rest";
 let fails = 0, n = 0;
 function eq<T>(name: string, got: T, want: T) {
   n++;
@@ -29,5 +29,15 @@ eq("state 180 ready (min inclusive)", restState(180, win), "ready");
 eq("state 300 ready (max inclusive)", restState(300, win), "ready");
 eq("state 301 long", restState(301, win), "long");
 eq("result is a copy, not shared", (() => { const a = restFor({ kind: "core", reps: 5 }); a.min = 1; return restFor({ kind: "core", reps: 5 }).min; })(), 45);
+
+// Per-set rest
+{
+  const a = restAfterSet(REST_STRENGTH_5, { setNo: 1, sets: 4, workoutFrac: 0 });
+  const b = restAfterSet(REST_STRENGTH_5, { setNo: 3, sets: 4, workoutFrac: 0.6 });
+  const c = restAfterSet(REST_STRENGTH_5, { setNo: 2, sets: 4, workoutFrac: 0.3, reps: 3, target: 5 });
+  const d = restAfterSet(REST_STRENGTH_5, { setNo: 3, sets: 4, workoutFrac: 1, reps: 0, target: 5, weightKg: 200, suggestKg: 100 });
+  console.log(`per-set: set1 ${a.ideal}s, last ${b.ideal}s, 2 short ${c.ideal}s, worst ${d.ideal}s`);
+  if (!(a.ideal < 180 && b.ideal > 180 && c.ideal > restAfterSet(REST_STRENGTH_5, { setNo: 2, sets: 4, workoutFrac: 0.3 }).ideal && d.ideal === 245)) { console.log("FAIL per-set rest"); fails++; }
+}
 console.log(`\n${n - fails}/${n} passed`);
 process.exit(fails ? 1 : 0);
