@@ -257,6 +257,8 @@ function parseItem(seg: string, ctx: Ctx): SetItem | null {
     addEq(l.startsWith("paddle") ? "paddles" : l.startsWith("fin") ? "fins" : l.startsWith("band") ? "band" : l === "buoy" ? "pull buoy" : "snorkel");
     return " ";
   });
+  // "25 Fly / 25 Back", "Every 4th 25 Backstroke": how the distance is made up. Keep the wording.
+  const madeOf = /\b\d{2,3}\s*m?\s+(?:free\w*|fc|fly|butterfly|back\w*|bk|breast\w*|br|im|kick|fast|easy)\b/i.test(t) ? t.replace(/\s+/g, " ").trim() : null;
   t = t.replace(ZONE_CONSUME, " ");
 
   const strokes = new Set<Stroke>();
@@ -276,7 +278,7 @@ function parseItem(seg: string, ctx: Ctx): SetItem | null {
 
   const stroke: Stroke = strokes.size === 0 ? "free" : strokes.size === 1 ? [...strokes][0] : "mixed";
   const kind: Kind = kinds.has("drill") ? "drill" : kinds.has("kick") ? "kick" : kinds.has("pull") || equipment.includes("pull buoy") ? "pull" : "swim";
-  const note = [leftover.join(" "), ...parens].filter((x) => x.length > 0).join("; ");
+  const note = [madeOf ?? leftover.join(" "), ...parens].filter((x) => x.length > 0).join("; ");
 
   return {
     reps, distance: dist, stroke, kind,
@@ -306,7 +308,9 @@ function parseSegment(seg: string, ctx: Ctx): SetNode[] {
   }
   const item = parseItem(s, ctx);
   if (item) return [{ type: "item", item }];
-  ctx.warnings.push(`Could not parse "${clean(s)}" — kept as a note`);
+  // Headings and remarks are fine as notes. Warn only when there's a number that could be metres going uncounted.
+  if (!/^round\b/i.test(s) && (s.match(/(?<![\d:.])\d+(?![\d:.])/g) ?? []).some((x) => Number(x) >= 25 && Number(x) % 25 === 0))
+    ctx.warnings.push(`Could not parse "${clean(s)}" — kept as a note`);
   return [{ type: "note", text: s }];
 }
 
@@ -376,7 +380,13 @@ function parseLines(lines: Line[], ctx: Ctx, emit: (n: SetNode) => void, onLabel
       i = j;
       continue;
     }
-    for (const seg of splitTop(t)) for (const n of parseSegment(seg, ctx)) emit(n);
+    // "200 Freestyle, good technique @3:40": a comma before plain words is still the same swim.
+    const segs: string[] = [];
+    for (const seg of splitTop(t)) {
+      if (segs.length && /^\d/.test(segs[segs.length - 1]) && !/^[\d(x]/i.test(seg)) segs[segs.length - 1] += `; ${seg}`;
+      else segs.push(seg);
+    }
+    for (const seg of segs) for (const n of parseSegment(seg, ctx)) emit(n);
     i++;
   }
 }

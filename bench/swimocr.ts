@@ -1,6 +1,6 @@
 /** Run: npx tsx bench/swimocr.ts */
 import { tidySet } from "../lib/swimocr";
-import { layout, type Piece } from "../lib/ocrcore";
+import { layout, unstack, type Piece } from "../lib/ocrcore";
 import { formatSet, parseSet } from "../lib/swimset";
 let fails = 0, n = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -31,5 +31,38 @@ const own = formatSet(parseSet("WU 400 free\nMain 3 x (4 x 100 @1:30 desc, 200 e
 eq("own format keeps distance", parseSet(tidySet(own)).totals.distance, 2800);
 const pc = (text: string, x: number, y: number, w: number, a = 0): Piece => ({ text, conf: 1, cx: x + w / 2, cy: y, w, h: 30, a });
 eq("layout joins a line and keeps indents", layout([pc("@1:00", 300, 101, 80), pc("3 rounds:", 10, 50, 140), pc("4 x 50", 60, 100, 100)]), "3 rounds:\n  4 x 50 @1:00");
+// A tilted sheet with columns: the time column has slid up level with the row above.
+const tilt = -0.03, at = (text: string, x: number, row: number, w: number) => pc(text, x, 100 + row * 36 + tilt * (x + w / 2), w, w > 150 ? tilt : 0.05);
+eq("columns on a tilted sheet", layout([
+  at("Warm Up", 0, 0, 120), at("1000 / 00:20", 740, 0, 160),
+  at("8", 10, 1, 14), at("x", 100, 1, 14), at("25", 190, 1, 30), at("Drill IM Order", 280, 1, 200), at("00:40", 930, 1, 70),
+  at("2", 10, 2, 14), at("x", 100, 2, 14), at("200", 190, 2, 44), at("Freestyle Middle 100 Fast", 280, 2, 320), at("03:40", 930, 2, 70),
+  at("8 x 50M", 10, 3, 95), at("IM", 190, 3, 30), at("25 Fly / 25 Back Strong", 280, 3, 280), at("01:05", 930, 3, 70),
+]), "Warm Up 1000 / 00:20\n8 x 25 Drill IM Order 00:40\n2 x 200 Freestyle Middle 100 Fast 03:40\n8 x 50M IM 25 Fly / 25 Back Strong 01:05");
+{
+  const b = (cx: number, cy: number, w: number, h: number) => ({ cx, cy, w, h, a: 0 });
+  const got = unstack([b(300, 100, 200, 40), b(300, 140, 200, 40), b(300, 180, 200, 40), b(20, 140, 36, 120)]);
+  eq("stacked digits split into rows", got.slice(3).map((q) => q.cy).join(), "100,140,180");
+}
+{
+  // A page curling away: rows run level on the left and climb steeply on the right, a full row by the time column.
+  const y = (x: number, r: number) => 100 + r * 34 - 34 * (x / 950) ** 2;
+  const put = (text: string, x: number, r: number, w: number): Piece => ({ ...pc(text, x, y(x + w / 2, r), w), slope: (-68 * (x + w / 2)) / 950 ** 2 });
+  eq("columns on a curled sheet", layout([
+    put("Round Three", 0, 0, 170), put("1000", 880, 0, 70), put("Breast to Free turns", 5, 1, 250),
+    put("10 x 50M", 5, 2, 120), put("IM", 190, 2, 40), put("25 Breast / 25 Free Strong", 260, 2, 340), put("01:05", 880, 2, 80),
+    put("250M Mixed Free / Back", 5, 3, 330), put("05:15", 880, 3, 80), put("2.00 Rest after set", 5, 4, 230),
+  ]), "Round Three 1000\nBreast to Free turns\n10 x 50M IM 25 Breast / 25 Free Strong 01:05\n250M Mixed Free / Back 05:15\n2.00 Rest after set");
+}
+eq("glued stroke code", tidySet("2x25FCSCull25 BK"), "2 x 25 FC Scull 25 BK");
+eq("heading total dropped", tidySet("Warm Up 1000/00:20"), "Warm Up");
+eq("glued time", tidySet("1 x 200 Freestyle, Good technique; Every 4th 25 Backstroke03:40"), "1 x 200 Freestyle, Good technique; Every 4th 25 Backstroke @3:40");
+{
+  const p = parseSet("1 x 200 Freestyle, Good technique @3:40\n8 x 50M IM 25 Fly/25 Back Strong @1:05\nRound Two 950\n2:00 Rest After Set");
+  eq("remarks add no metres", p.totals.distance, 600);
+  eq("no false warnings", p.warnings.length, 0);
+  eq("comma keeps interval", p.totals.estMinutes, 12.3);
+  eq("breakdown kept, re-parses the same", JSON.stringify(parseSet(formatSet(p)).totals), JSON.stringify(p.totals));
+}
 console.log(`${n - fails}/${n} passed`);
 process.exit(fails ? 1 : 0);

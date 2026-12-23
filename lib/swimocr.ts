@@ -9,7 +9,7 @@ const WORDS = [
   "free", "freestyle", "back", "backstroke", "breast", "breaststroke", "fly", "butterfly", "medley", "choice", "mixed",
   "kick", "pull", "drill", "paddles", "fins", "snorkel", "buoy", "band",
   "easy", "steady", "aerobic", "moderate", "threshold", "hard", "strong", "fast", "sprint", "max", "race", "pace", "hold", "desc", "descend", "build",
-  "rest", "dive", "turn", "push", "start", "best", "average", "odd", "even",
+  "rest", "dive", "turn", "push", "start", "best", "average", "odd", "even", "scull",
 ];
 
 /** Letters that look alike collapse to one, so "sprlnt", "5print" and "sprin+" all match "sprint". */
@@ -36,6 +36,9 @@ function word(tok: string): string {
 function line(l: string): string {
   const indent = /^\s*/.exec(l)![0];
   let s = l.trim().replace(/[“”"]/g, "").replace(/×/g, "x").replace(/^[•·*]\s*/, "- ");
+  // Words run together: Backstroke03:40, FCScull25
+  s = s.replace(/([A-Za-z]{3,})(?=\d{2})/g, "$1 ").replace(/(?<![A-Za-z])(FC|BK|BC|FS|BR)(?=[A-Z][A-Za-z]{3,})/g, "$1 ");
+  s = s.replace(/(\d)(FC|BK|BC|FS|BR|IM)(?![a-z])/g, "$1 $2");
   // Times: 1;30, l:3O, 1: 30
   s = s.replace(new RegExp(`(?<![A-Za-z0-9])(@?)(${D}{1,2})\\s?[:;]\\s?(${D}{2})(?![A-Za-z0-9])`, "g"), (_, at, a, b) => `${at}${digits(a)}:${digits(b)}`);
   // An @ read as a, Q, © … straight before a time
@@ -51,6 +54,8 @@ function line(l: string): string {
   s = s.replace(/(?<![A-Za-z0-9])(\d{1,2})\s*[xX]\s*\(/g, "$1 x (");
   // Distances: 2OO, l00
   s = s.replace(new RegExp(`(?<![A-Za-z0-9:@])(${D}{2,4})(?![A-Za-z0-9:])`, "g"), (all, a) => (/\d/.test(a) && /0$/.test(digits(a)) ? digits(a) : all));
+  // A coach's own total beside a heading ("Warm Up 1000 / 00:20") is not a swim
+  s = s.replace(/^([A-Za-z][A-Za-z -]*?)\s+\d{3,4}\s*m?\s*\/\s*@?\d{1,2}:\d{2}$/i, "$1");
   // Words stuck to numbers: 400free (but not 200m, 50s, 1k)
   s = s.replace(/(\d)([A-Za-z]{3,})/g, "$1 $2").replace(/^(wu|cd)(?=\d)/i, "$1 ").replace(/,(?=\S)/g, ", ").replace(/([A-Za-z0-9)])\(/g, "$1 (");
   return (indent ? "  " : "") + s.split(/\s+/).map(word).join(" ");

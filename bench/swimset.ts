@@ -111,8 +111,9 @@ check("deeper indent nests", dist("2x\n  3x\n    50\n  100") === 500, dist("2x\n
 check("header with nothing under it -> warning, no crash", (() => { const p = parseSet("2x\n100"); return p.warnings.length === 1 && p.totals.distance === 100; })());
 
 // ---- Robustness
+check("a line whose metres can't be read warns", (() => { const p = parseSet("Coach says 8 lots of 50\n400 free"); return p.warnings.length === 1 && p.totals.distance === 400; })());
 const junk = parseSet("Coach says keep it smooth\n400 free\nSomething with no numbers");
-check("unparseable lines kept as notes + warnings", junk.totals.distance === 400 && junk.warnings.length === 2 && junk.sections[0].nodes.filter((x) => x.type === "note").length === 2, junk.warnings);
+check("remarks kept as notes, no warning", junk.totals.distance === 400 && junk.warnings.length === 0 && junk.sections[0].nodes.filter((x) => x.type === "note").length === 2, junk.warnings);
 check("garbage never throws", ["@@@ (((( )))) x x x 12:", "((", ")))", "x", "0 x 0", "99999 x 99999", "\t\t\n  \n-", "4x50 (", "1:30 TO", "3 x ()"].every((t) => { try { parseSet(t); return true; } catch { return false; } }));
 const empty = parseSet("");
 check("empty input -> zero totals, no sections", empty.totals.distance === 0 && empty.totals.estMinutes === 0 && empty.totals.load === 0 && empty.sections.length === 0 && empty.warnings.length === 0);

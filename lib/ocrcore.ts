@@ -10,7 +10,8 @@
  */
 
 export type Pixels = { data: Uint8ClampedArray; width: number; height: number };
-export type Box = { cx: number; cy: number; w: number; h: number; a: number }; // a = tilt, radians
+/** a = the crop's tilt, radians. slope = the writing's own rise over run, a truer measure on long runs. */
+export type Box = { cx: number; cy: number; w: number; h: number; a: number; slope?: number };
 export type Tensor = { data: Float32Array; dims: number[] };
 export type Run = (t: Tensor) => Promise<Tensor>;
 export type Piece = Box & { text: string; conf: number };
@@ -91,10 +92,12 @@ export function boxesFrom(map: Tensor, width: number, height: number): Box[] {
     if (seen[s] || m[s] < 0.3) continue;
     const stack = [s], edge: Pt[] = [];
     seen[s] = 1;
-    let sum = 0, n = 0;
+    let sum = 0, n = 0, X1 = 0, Y1 = 0, XX = 0, XY = 0;
     while (stack.length) {
       const q = stack.pop()!, x = q % w, y = (q / w) | 0;
       sum += m[q]; n++;
+      const px = x * kx, py = y * ky;
+      X1 += px; Y1 += py; XX += px * px; XY += px * py;
       let inside = 0;
       for (let dy = -1; dy <= 1; dy++)
         for (let dx = -1; dx <= 1; dx++) {
@@ -112,9 +115,26 @@ export function boxesFrom(map: Tensor, width: number, height: number): Box[] {
     b.w += kx; b.h += ky;
     // The heat map marks only the core of the writing: grow it back out.
     const d = (b.w * b.h * 1.7) / (2 * (b.w + b.h));
-    out.push({ ...b, w: b.w + 2 * d, h: b.h + 2 * d });
+    const slope = (n * XY - X1 * Y1) / Math.max(1, n * XX - X1 * X1);
+    out.push({ ...b, w: b.w + 2 * d, h: b.h + 2 * d, slope });
   }
-  return out.filter((b) => Math.min(b.w, b.h) > 6);
+  return unstack(out.filter((b) => Math.min(b.w, b.h) > 6));
+}
+
+/** A column of single digits (reps down the side of a sheet) comes back as one tall box: cut it into its rows. */
+export function unstack(boxes: Box[]): Box[] {
+  const hs = boxes.filter((b) => b.w > b.h * 1.5).map((b) => b.h).sort((x, y) => x - y);
+  if (hs.length < 3) return boxes;
+  const line = hs[hs.length >> 1];
+  return boxes.flatMap((b) => {
+    const n = Math.round(b.h / line);
+    if (n < 2 || b.w > line * 1.5 || b.h < b.w * 1.7) return [b];
+    const step = b.h / n;
+    return Array.from({ length: n }, (_, i) => {
+      const v = (i - (n - 1) / 2) * step;
+      return { cx: b.cx - v * Math.sin(b.a), cy: b.cy + v * Math.cos(b.a), w: b.w, h: step, a: b.a };
+    });
+  });
 }
 
 /** Cut a box out of the photo, straightened, 48 px tall, ready for the recogniser. */
@@ -173,31 +193,109 @@ export function decode(t: Tensor, ok: { idx: number[]; chars: string[] }): { tex
   return { text: text.trim(), conf: n ? sum / n : 0 };
 }
 
-/** Put the pieces back into lines, top to bottom, keeping indents. */
+/**
+ * How steeply the writing runs at any point of the page: a smooth fit (across,
+ * down, and the two together) through the long runs' own slopes. That covers
+ * tilt, perspective and a page curling in the hand. With little to go on the
+ * penalty flattens it to the average tilt.
+ */
+function bend(pieces: Piece[]): (x: number, y: number) => number {
+  const long = pieces.filter((p) => p.w > p.h * 4);
+  if (!long.length) return () => 0;
+  const of = (p: Piece) => p.slope ?? Math.tan(p.a);
+  const xs = pieces.map((p) => p.cx), ys = pieces.map((p) => p.cy);
+  const mid = (v: number[]) => (Math.min(...v) + Math.max(...v)) / 2;
+  const cx = mid(xs), cy = mid(ys), k = Math.max(1, Math.max(...xs) - cx, Math.max(...ys) - cy);
+  const f = (x: number, y: number) => { const u = (x - cx) / k, v = (y - cy) / k; return [1, u, v, u * v]; };
+  // Weighted ridge regression, solved by elimination.
+  const total = long.reduce((n, p) => n + p.w, 0);
+  const A = [0, 1, 2, 3].map((i) => [0, 1, 2, 3, 4].map((j) => (i === j && i ? 0.02 : 0)));
+  for (const p of long) {
+    const v = [...f(p.cx, p.cy), of(p)];
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 5; j++) A[i][j] += (v[i] * v[j] * p.w) / total;
+  }
+  for (let i = 0; i < 4; i++)
+    for (let r = 0; r < 4; r++) {
+      if (r === i) continue;
+      const q = A[r][i] / A[i][i];
+      for (let j = i; j < 5; j++) A[r][j] -= q * A[i][j];
+    }
+  const c = A.map((r, i) => r[4] / r[i]);
+  const seen = long.map(of), lo = Math.min(...seen) - 0.04, hi = Math.max(...seen) + 0.04;
+  return (x, y) => Math.max(lo, Math.min(hi, f(x, y).reduce((n, v, i) => n + v * c[i], 0)));
+}
+
+/**
+ * Put the pieces back into lines, top to bottom, keeping indents. Sheets often
+ * have the times in a column far to the right, so a small tilt is enough to
+ * slide one row's time level with the next row. Rows are therefore followed
+ * from left to right along the page's own slope, which is taken from the long
+ * runs of text (short ones measure badly) and may change down the page. A page
+ * bent in the hand still leaves a time between two rows; then what it is
+ * settles it: times belong to swims, bare totals to headings.
+ */
 export function layout(pieces: Piece[]): string {
   if (!pieces.length) return "";
-  const tilts = pieces.filter((p) => p.w > p.h * 2).map((p) => p.a).sort((a, b) => a - b);
-  const a = tilts.length ? tilts[tilts.length >> 1] : 0, c = Math.cos(a), s = Math.sin(a);
-  const flat = pieces.map((p) => ({ ...p, x: p.cx * c + p.cy * s - p.w / 2, y: -p.cx * s + p.cy * c }));
-  flat.sort((p, q) => p.y - q.y);
-  const rows: (typeof flat)[] = [];
-  for (const p of flat) {
-    // Same line: level with a piece already on it, allowing for that piece's own slope.
-    const row = rows.find((r) => r.some((q) => {
-      const lean = Math.tan(q.a - a) * (p.x + p.w / 2 - (q.x + q.w / 2));
-      const apart = Math.min(p.x + p.w, q.x + q.w) - Math.max(p.x, q.x) < Math.min(p.w, q.w) * 0.3;
-      return apart && Math.abs(p.y - q.y - lean) < Math.min(p.h, q.h) * 0.45;
-    }));
-    if (row) row.push(p);
-    else rows.push([p]);
+  const slopeAt = bend(pieces);
+  const x0 = Math.min(...pieces.map((p) => p.cx - p.w / 2));
+  const flat = pieces.map((p) => ({ ...p, x: p.cx - p.w / 2 })).sort((p, q) => p.x - q.x);
+  type P = (typeof flat)[number];
+  const open: P[][] = [];
+  const isTime = (p: P) => /^@?\d{1,2}[:.]\d{2}$/.test(p.text);
+  const isSwim = (r: P[]) => /^[\dxX×]/.test(r[0].text) && !isTime(r[0]);
+  /** How far p sits from continuing row r, in line heights; null if it can't be on it. */
+  const gap = (r: P[], p: P): number | null => {
+    const q = r.filter((z) => z.x < p.x).pop();
+    if (!q || r.some((z) => Math.min(z.x + z.w, p.x + p.w) - Math.max(z.x, p.x) > Math.min(p.w, z.w) * 0.3)) return null;
+    return Math.abs(p.cy - q.cy - slopeAt((p.cx + q.cx) / 2, (p.cy + q.cy) / 2) * (p.cx - q.cx)) / Math.min(p.h, q.h);
+  };
+  const place = (p: P) => {
+    let best: P[] | null = null, off = 0.75;
+    for (const r of open) {
+      const d = gap(r, p);
+      if (d == null) continue;
+      const odd = (isTime(p) && !isSwim(r)) || (/^\d{3,4}$/.test(p.text) && isSwim(r) && r.some((z) => /[A-Za-z]{2}/.test(z.text)));
+      const cost = d + (odd ? 0.4 : 0);
+      if (cost < off) { off = cost; best = r; }
+    }
+    if (best) { best.push(p); best.sort((x, z) => x.x - z.x); }
+    else open.push([p]);
+  };
+  flat.filter((p) => !isTime(p)).forEach(place);
+
+  // Times go on a column at a time, matched to the swims in order, so one that
+  // sits between two rows can't take its neighbour's.
+  const cols: P[][] = [];
+  for (const p of flat.filter(isTime)) {
+    const c = cols.find((c) => Math.abs(c[0].cx - p.cx) < c[0].w * 0.6);
+    if (c) c.push(p);
+    else cols.push([p]);
   }
+  for (const col of cols) {
+    col.sort((p, q) => p.cy - q.cy);
+    const swims = open.filter(isSwim).sort((r, q) => r[0].cy - q[0].cy);
+    const T = col.length, R = swims.length, LOOSE = 1.3;
+    const cost = col.map((p) => swims.map((r) => { const d = gap(r, p); return d == null || d > 1.1 ? Infinity : d; }));
+    const D = Array.from({ length: T + 1 }, (_, i) => new Array<number>(R + 1).fill(i * LOOSE));
+    for (let i = 1; i <= T; i++)
+      for (let j = 1; j <= R; j++) D[i][j] = Math.min(D[i - 1][j] + LOOSE, D[i][j - 1], D[i - 1][j - 1] + cost[i - 1][j - 1]);
+    const spare: P[] = [];
+    let i = T, j = R;
+    while (i > 0) {
+      if (j > 0 && D[i][j] === D[i][j - 1]) j--;
+      else if (j > 0 && D[i][j] === D[i - 1][j - 1] + cost[i - 1][j - 1]) { swims[--j].push(col[--i]); swims[j].sort((x, z) => x.x - z.x); }
+      else spare.push(col[--i]);
+    }
+    spare.forEach(place);
+  }
+  const level = (r: typeof flat) => r[0].cy - slopeAt((r[0].cx + x0) / 2, r[0].cy) * (r[0].cx - x0);
+  const rows = open.sort((r, q) => level(r) - level(q));
   const charW = (() => {
     const v = pieces.filter((p) => p.text.length > 3).map((p) => p.w / p.text.length).sort((x, y) => x - y);
     return v.length ? v[v.length >> 1] : 20;
   })();
   let left = Infinity;
   return rows
-    .map((r) => r.sort((p, q) => p.x - q.x))
     .map((r, i) => {
       if (i === 0) left = r[0].x;
       const inset = r[0].x - left;
