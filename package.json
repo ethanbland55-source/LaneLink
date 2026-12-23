@@ -3,13 +3,15 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "dev": "node scripts/ocr-assets.mjs && next dev",
+    "build": "node scripts/ocr-assets.mjs && next build",
     "start": "next start"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.0.1",
     "next": "^15.4.6",
+    "onnxruntime-web": "1.31.1",
+    "pdfmarkdown-ppocrv5-models": "1.0.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "tesseract.js": "^6.0.1"

@@ -27,7 +27,8 @@ export async function middleware(req: NextRequest) {
 export const config = {
   matcher: [
     // Open: the sign-in and unlock pages, the auth routes, the Shortcut's
-    // token-checked ingest route, the version check, and static assets.
-    "/((?!login|unlock|api/auth|api/ingest|api/version|_next/static|_next/image|favicon.ico|icon|apple-icon|manifest).*)",
+    // token-checked ingest route, the version check, and static assets
+    // (ocr/ is the photo reader's public model files).
+    "/((?!login|unlock|api/auth|api/ingest|api/version|_next/static|_next/image|ocr/|favicon.ico|icon|apple-icon|manifest).*)",
   ],
 };

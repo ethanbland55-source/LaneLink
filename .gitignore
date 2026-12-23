@@ -9,3 +9,6 @@ next-env.d.ts
 # OCR language data and personal test fixtures
 *.traineddata
 bench/fixtures/
+
+# Photo reader files, copied from node_modules at build
+public/ocr/

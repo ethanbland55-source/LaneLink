@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Hero, Segmented, Spinner, fmtDay, addDaysClient } from "../ui/bits";
 import { Sheet } from "../ui/sheet";
 import { IconCamera, IconClose, IconCopy, IconPlus, IconCheck } from "../ui/icons";
-import { readImage } from "../ui/ocr";
+import { readSet } from "../ui/ocr";
 import { parseSet, formatSet, toTSV, type ParsedSet, type SetNode, type Zone } from "@/lib/swimset";
 import type { SwimRow } from "@/lib/lane";
 import type { SwimDay } from "@/lib/season";
@@ -304,6 +304,7 @@ function Editor({ init, onSaved }: { init: Partial<SwimRow>; onSaved: () => void
   const [rpe, setRpe] = useState<number | null>(init.rpe ?? null);
   const [busy, setBusy] = useState(false);
   const [ocr, setOcr] = useState<number | null>(null);
+  const [ocrMsg, setOcrMsg] = useState("");
   const [source, setSource] = useState(init.source ?? "text");
   const ta = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -321,18 +322,19 @@ function Editor({ init, onSaved }: { init: Partial<SwimRow>; onSaved: () => void
     });
   }
 
-  async function photo(f: FileList | null) {
-    if (!f?.[0]) return;
+  async function photo(el: HTMLInputElement) {
+    const f = el.files?.[0];
+    el.value = ""; // so the same photo can be picked again
+    if (!f) return;
     setOcr(0);
+    setOcrMsg("");
     try {
-      const text = await readImage(f[0], setOcr);
-      const cleaned = text
-        .split(/\r?\n/)
-        .map((l) => l.replace(/[“”"]/g, "").replace(/\s{2,}/g, " ").trimEnd())
-        .filter((l) => l.trim())
-        .join("\n");
-      setRaw((r) => (r.trim() ? r + "\n" : "") + cleaned);
+      const text = await readSet(f, setOcr);
+      if (!text) return setOcrMsg("No writing found — try closer or straighter on.");
+      setRaw((r) => (r.trim() ? r + "\n" : "") + text);
       setSource("photo");
+    } catch {
+      setOcrMsg("Couldn't open that photo.");
     } finally {
       setOcr(null);
     }
@@ -377,7 +379,9 @@ function Editor({ init, onSaved }: { init: Partial<SwimRow>; onSaved: () => void
               <IconCamera size={16} /> {ocr != null ? `Reading ${Math.round(ocr * 100)}%` : "Photo"}
             </button>
           </div>
-          <input ref={file} type="file" accept="image/*" capture="environment" hidden onChange={(e) => photo(e.target.files)} />
+          {/* No `capture`: with it iOS jumps straight to the camera; without it, it asks library, camera or file. */}
+          <input ref={file} type="file" accept="image/*" hidden onChange={(e) => photo(e.target)} />
+          {ocrMsg && <div className="mb-2 text-[0.75rem] font-semibold text-[var(--color-warn)]">{ocrMsg}</div>}
           <textarea
             ref={ta}
             className="field num font-mono text-[15px] leading-relaxed"

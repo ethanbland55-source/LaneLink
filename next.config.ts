@@ -56,6 +56,8 @@ const buildId =
 const nextConfig: NextConfig = {
   env: { NEXT_PUBLIC_BUILD_ID: buildId },
   generateBuildId: async () => buildId,
+  // The photo reader's models: large, versioned by folder, so keep them for good.
+  headers: async () => [{ source: "/ocr/v1/:file*", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] }],
 };
 
 export default nextConfig;
