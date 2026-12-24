@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Hero, MacroChips, MacroDonut, MacroLine, MiniSplit, Segmented, Spinner, addDaysClient, fmtDay, MACRO_COLOUR } from "./ui/bits";
+import { Hero, MacroChips, MacroDonut, MacroLine, MiniSplit, Segmented, Waiting, addDaysClient, fmtDay, MACRO_COLOUR } from "./ui/bits";
+import { getJson, send } from "./ui/net";
 import { Sheet } from "./ui/sheet";
 import { IconChevron, IconEye, IconGym, IconMoon, IconClose, IconPill, IconScale, IconSwim, IconTreat, IconTrophy } from "./ui/icons";
 import type { Today } from "@/lib/lane";
@@ -41,18 +42,20 @@ export default function Fuel() {
   const [day, setDay] = useState<string | null>(null);
   const [t, setT] = useState<Today | null>(null);
   const [lib, setLib] = useState<Lib | null>(null);
-  const [err, setErr] = useState("");
+  const [err, setErr] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sheet, setSheet] = useState<null | "focus" | "treat" | "energy" | { swap: PlannedSlot }>(null);
   const [pickKind, setPickKind] = useState(false);
 
   const load = useCallback(async (d?: string) => {
-    setErr("");
-    const r = await fetch(`/api/today${d ? `?day=${d}` : ""}`);
-    if (!r.ok) return setErr("Couldn't load the day.");
-    const j: Today = await r.json();
-    setT(j);
-    setDay(j.day);
+    setErr(false);
+    try {
+      const j = await getJson<Today>(`/api/today${d ? `?day=${d}` : ""}`);
+      setT(j);
+      setDay(j.day);
+    } catch {
+      setErr(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -69,9 +72,9 @@ export default function Fuel() {
   async function put(body: Record<string, unknown>) {
     if (!day) return;
     setBusy(true);
-    const r = await fetch("/api/today", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ day, ...body }) });
+    const r = await send("/api/today", "PUT", { day, ...body });
     setBusy(false);
-    if (r.ok) setT(await r.json());
+    if (r) setT(await r.json());
   }
 
   async function setFocus(body: { focus?: Focus; focusAuto?: boolean }) {
@@ -85,9 +88,7 @@ export default function Fuel() {
   }, []);
 
   if (!t) {
-    return (
-      <div className="grid min-h-[60vh] place-items-center">{err ? <p className="text-[var(--color-bad)]">{err}</p> : <Spinner />}</div>
-    );
+    return <Waiting failed={err} retry={() => load(day ?? undefined)} />;
   }
 
   const plan = t.plan;

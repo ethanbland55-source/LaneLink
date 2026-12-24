@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { ensureSchema, sql } from "@/lib/db";
 import { requireUser } from "@/lib/session";
-import { defaultAnchor, iso, readGymHistory, readMeets, readOverrides, readProfile, todayKey } from "@/lib/lane";
+import { countTraining, defaultAnchor, iso, readGymHistory, readMeets, readOverrides, readProfile, todayKey } from "@/lib/lane";
 import { gymDay, recoveryNote, sessionGapHours, sessionKind, suggestLoad, SEED_PROGRAMME, type LoadEntry, type SessionId } from "@/lib/gymplan";
 
 import { SESSION_NAME } from "@/lib/gymnames";
@@ -136,6 +136,11 @@ export async function POST(req: Request) {
     // A workout with nothing logged was a mis-tap: remove it so the rotation doesn't move.
     const n = (await sql`select count(*)::int as n from gym_sets where workout_id=${Number(b.workoutId)} and user_id=${who.id}`) as any[];
     if (!n[0]?.n) await sql`delete from gym_workouts where id=${Number(b.workoutId)} and user_id=${who.id}`;
+    else {
+      // Finished with sets logged, so it really happened: that day gets fuelled for it.
+      const w = (await sql`select day from gym_workouts where id=${Number(b.workoutId)} and user_id=${who.id}`) as any[];
+      if (w[0]) await countTraining(who.id, iso(w[0].day), true);
+    }
     return NextResponse.json(await state(who.id));
   }
 

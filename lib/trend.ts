@@ -90,6 +90,14 @@ export type IntakeDay = { day: string; kcal: number };
  */
 export const ALPHA = 0.12;
 
+/**
+ * The most one reading can count for after a gap. ALPHA is a per-day figure, so
+ * a reading after a week away stands in for the days you missed; without that,
+ * weighing twice a week left the trend a month behind. Capped at half so a
+ * single odd morning after a holiday still can't set your weight by itself.
+ */
+export const ALPHA_AFTER_GAP = 0.5;
+
 /** How far one reading may drag the trend, in kg. Guards against a typo. */
 export const MAX_PULL = 1.5;
 
@@ -317,13 +325,15 @@ export function trendLine(entriesRaw: WeighIn[], offsets?: Offsets): TrendPoint[
 
   const start = toDate(weights[0].day);
   const end = toDate(weights[weights.length - 1].day);
+  let gap = 1;
   for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
     const key = isoDay(d);
     const w = byDay.get(key) ?? null;
     if (w != null) {
       const pull = Math.max(-MAX_PULL, Math.min(MAX_PULL, w - trend));
-      trend = trend + ALPHA * pull;
-    }
+      trend = trend + Math.min(ALPHA_AFTER_GAP, 1 - (1 - ALPHA) ** gap) * pull;
+      gap = 1;
+    } else gap++;
     out.push({ day: key, weight: w, trend });
   }
   return out;

@@ -255,6 +255,40 @@ export async function readDayRow(userId: number, day: string): Promise<DayRow> {
   return { kind, sessions: skeleton(kind, ((same?.sessions ?? []) as StoredSession[]).map((x) => ({ ...x, at: null }))), choices: {}, times: {}, treat: null, set: false };
 }
 
+/** The day's kind once this much training has really happened. Only ever adds. */
+export function kindWith(kind: DayKind, swims: number, gym: boolean): DayKind {
+  if (kind === "gala") return kind;
+  const k = kindDef(kind);
+  const s = Math.min(2, Math.max(k.swims, swims));
+  const g = k.gym || gym;
+  return s === 2 ? (g ? "double_gym" : "double") : s === 1 ? (g ? "swim_gym" : "swim") : g ? "gym" : "rest";
+}
+
+/** A swim was saved or a workout finished: make sure that day's plan has room for it. */
+export async function countTraining(userId: number, day: string, gym = false): Promise<void> {
+  const [cur, logs] = await Promise.all([readDayRow(userId, day), readSwims(userId, day, day)]);
+  const slots = [...new Set(logs.map((l) => l.slot))];
+  const kind = kindWith(cur.kind, slots.length, gym);
+  if (kind === cur.kind) return;
+  const planned = cur.sessions.flatMap((s) => (s.type === "swim" ? [s.slot] : []));
+  const extra = slots.filter((s) => !planned.includes(s)).map((slot): StoredSession => ({ type: "swim", slot, at: logs.find((l) => l.slot === slot)?.at ?? null }));
+  const sessions = JSON.stringify(skeleton(kind, [...cur.sessions, ...extra]));
+  await sql`
+    insert into day_plans (user_id, day, kind, sessions, choices, times, updated_at)
+    values (${userId}, ${day}, ${kind}, ${sessions}::jsonb, '{}'::jsonb, '{}'::jsonb, now())
+    on conflict (user_id, day) do update set kind = excluded.kind, sessions = excluded.sessions, updated_at = now()`;
+}
+
+/** Which logged swims belong to each planned one. Every log lands somewhere, so none goes unfuelled. */
+export function matchSwims(planned: ("am" | "pm")[], logs: SwimRow[]): SwimRow[][] {
+  if (planned.length < 2) return planned.map(() => logs);
+  const out = planned.map((slot) => logs.filter((l) => l.slot === slot));
+  // Both sets saved under the same half of the day: they're still the day's two swims.
+  if (!out[0].length && out[1].length > 1) out[0] = [out[1].shift()!];
+  else if (!out[1].length && out[0].length > 1) out[1] = out[0].splice(1);
+  return out;
+}
+
 export type Today = {
   day: string;
   row: DayRow;
@@ -313,19 +347,27 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
   const gym = gymDay(day, { meets, overrides, waveAnchor: defaultAnchor(p, day), history: completed.filter((h) => h.day < day || !gymToday) }, (gymToday?.session as SessionId) ?? undefined);
 
   // Sessions, with the logged facts dropped in where we have them.
+  const plannedSwims = row.sessions.filter((s) => s.type === "swim");
+  const matched = matchSwims(plannedSwims.map((s) => s.slot), todaySwims);
   const sessions: Session[] = row.sessions.map((s) => {
     if (s.type === "swim") {
-      const logged = todaySwims.find((w) => w.slot === s.slot) ?? (row.sessions.filter((x) => x.type === "swim").length === 1 ? todaySwims[0] : undefined);
-      if (logged) {
-        const parsed = parseSet(logged.raw);
+      const logs = matched[plannedSwims.indexOf(s)] ?? [];
+      if (logs.length) {
+        const zones: Partial<Record<1 | 2 | 3 | 4 | 5, number>> = {};
+        let mins = 0;
+        for (const w of logs) {
+          const t = parseSet(w.raw).totals;
+          mins += w.estMin || t.estMinutes;
+          for (const [z, m] of Object.entries(t.byZone)) zones[Number(z) as 1] = (zones[Number(z) as 1] ?? 0) + (m as number);
+        }
         return {
           type: "swim",
           slot: s.slot,
-          at: logged.at ?? s.at,
-          minutes: Math.max(30, Math.round(logged.estMin || parsed.totals.estMinutes)) || DEFAULT_SWIM.minutes,
-          metres: logged.distance,
-          load: logged.load,
-          zoneMetres: parsed.totals.byZone,
+          at: logs[0].at ?? s.at,
+          minutes: Math.max(30, Math.round(mins)) || DEFAULT_SWIM.minutes,
+          metres: logs.reduce((a, w) => a + w.distance, 0),
+          load: logs.reduce((a, w) => a + w.load, 0),
+          zoneMetres: zones,
           logged: true,
         };
       }

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { ensureSchema, sql } from "@/lib/db";
 import { requireUser } from "@/lib/session";
-import { readMeets, readSwims, todayKey, toSwim } from "@/lib/lane";
+import { countTraining, readMeets, readSwims, todayKey, toSwim } from "@/lib/lane";
 import { parseSet } from "@/lib/swimset";
 import { swimDay, taperCompliance, weekVolumeCheck } from "@/lib/season";
 import { addDays } from "@/lib/dates";
@@ -63,14 +63,8 @@ export async function POST(req: Request) {
       insert into swim_sessions (user_id, day, slot, at_time, title, raw, distance_m, load, est_min, rpe, source)
       values (${who.id}, ${day}, ${slot}, ${at}, ${title}, ${raw}, ${dist}, ${load}, ${est}, ${rpe}, ${source}) returning *`) as any[];
   }
-  // The day plan should know there was a swim: if it was set to rest or gym only, upgrade it.
-  const dp = (await sql`select kind from day_plans where user_id=${who.id} and day=${day}`) as any[];
-  const k = dp[0]?.kind as string | undefined;
-  if (k === "rest" || k === "gym") {
-    const kind = k === "gym" ? "swim_gym" : "swim";
-    const sessions = kind === "swim_gym" ? [{ type: "swim", slot, at }, { type: "gym", at: null }] : [{ type: "swim", slot, at }];
-    await sql`update day_plans set kind=${kind}, sessions=${JSON.stringify(sessions)}::jsonb where user_id=${who.id} and day=${day}`;
-  }
+  // The day plan should know there was a swim, so it gets fuelled.
+  await countTraining(who.id, day);
   return NextResponse.json(toSwim(rows[0]));
 }
 

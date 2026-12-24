@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Hero, Segmented, Spinner, fmtDay, addDaysClient } from "../ui/bits";
+import { Hero, Segmented, Waiting, fmtDay, addDaysClient } from "../ui/bits";
 import { Sheet } from "../ui/sheet";
 import { IconCamera, IconClose, IconCopy, IconPlus, IconCheck } from "../ui/icons";
 import { readSet } from "../ui/ocr";
+import { getJson, send } from "../ui/net";
 import { parseSet, formatSet, toTSV, type ParsedSet, type SetNode, type Zone } from "@/lib/swimset";
 import type { SwimRow } from "@/lib/lane";
 import type { SwimDay } from "@/lib/season";
@@ -31,12 +32,22 @@ export default function Swim() {
   const [edit, setEdit] = useState<Partial<SwimRow> | null>(null);
   const [day, setDay] = useState<string | null>(null);
 
-  const load = () => fetch("/api/swim").then((r) => r.json()).then((j: Data) => ((BODY_KG = j.weightKg || 75), setD(j), setDay((x) => x ?? j.today)));
+  const [failed, setFailed] = useState(false);
+
+  const load = () => {
+    setFailed(false);
+    return getJson<Data>("/api/swim")
+      .then((j) => ((BODY_KG = j.weightKg || 75), setD(j), setDay((x) => x ?? j.today)))
+      .catch(() => setFailed(true));
+  };
   useEffect(() => {
     load();
+    // A set that was being written when the app locked or lost its connection.
+    const d = draft.read();
+    if (d) setEdit(d);
   }, []);
 
-  if (!d || !day) return <div className="grid min-h-[60vh] place-items-center"><Spinner /></div>;
+  if (!d || !day) return <Waiting failed={failed} retry={load} />;
   const onDay = d.swims.filter((s) => s.day === day);
   const week = Array.from({ length: 7 }, (_, i) => addDaysClient(d.today, i - 6));
   const metresOn = (k: string) => d.swims.filter((s) => s.day === k).reduce((a, s) => a + s.distance, 0);
@@ -115,11 +126,12 @@ export default function Swim() {
         onDay.map((s, i) => <SetCard key={s.id} s={s} i={i} onEdit={() => setEdit(s)} />)
       )}
 
-      <Sheet open={!!edit} onClose={() => setEdit(null)} title={edit?.id ? "Edit set" : "New set"} wide>
+      <Sheet open={!!edit} onClose={() => (draft.clear(), setEdit(null))} title={edit?.id ? "Edit set" : "New set"} wide>
         {edit && (
           <Editor
             init={edit}
             onSaved={() => {
+              draft.clear();
               setEdit(null);
               load();
             }}
@@ -133,6 +145,27 @@ export default function Swim() {
 /* ------------------------------------------------------------------ */
 
 let BODY_KG = 75;
+
+/** The set being written, kept for this tab so a lock or a dropped connection can't lose it. */
+const draft = {
+  read(): Partial<SwimRow> | null {
+    try {
+      return JSON.parse(sessionStorage.getItem("lane_swim_draft") || "null");
+    } catch {
+      return null;
+    }
+  },
+  write(s: Partial<SwimRow>) {
+    try {
+      sessionStorage.setItem("lane_swim_draft", JSON.stringify(s));
+    } catch {}
+  },
+  clear() {
+    try {
+      sessionStorage.removeItem("lane_swim_draft");
+    } catch {}
+  },
+};
 
 /**
  * Fuel for a set: net energy from zone METs (Ainsworth Compendium), refuel
@@ -309,6 +342,11 @@ function Editor({ init, onSaved }: { init: Partial<SwimRow>; onSaved: () => void
   const ta = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const p = useMemo(() => parseSet(raw), [raw]);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (raw.trim() && raw !== init.raw) draft.write({ ...init, raw, slot, at: at || null, rpe, source });
+  }, [init, raw, slot, at, rpe, source]);
 
   function insert(s: string) {
     const el = ta.current;
@@ -342,19 +380,17 @@ function Editor({ init, onSaved }: { init: Partial<SwimRow>; onSaved: () => void
 
   async function save() {
     setBusy(true);
-    await fetch("/api/swim", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: init.id, day: init.day, slot, at: at || null, rpe, raw, source }),
-    });
+    const ok = await send("/api/swim", "POST", { id: init.id, day: init.day, slot, at: at || null, rpe, raw, source });
     setBusy(false);
-    onSaved();
+    setFailed(!ok);
+    if (ok) onSaved();
   }
 
   async function del() {
     if (!init.id) return;
-    await fetch(`/api/swim?id=${init.id}`, { method: "DELETE" });
-    onSaved();
+    const ok = await send(`/api/swim?id=${init.id}`, "DELETE");
+    setFailed(!ok);
+    if (ok) onSaved();
   }
 
   return (
@@ -435,6 +471,7 @@ function Editor({ init, onSaved }: { init: Partial<SwimRow>; onSaved: () => void
         </div>
       </div>
 
+      {failed && <p className="text-center text-sm font-bold text-[var(--color-bad)]">Didn't save — try again.</p>}
       <div className="flex gap-2">
         {init.id && (
           <button className="btn" onClick={del}>

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Hero, Spinner, fmtDay } from "../ui/bits";
+import { Hero, Waiting, fmtDay } from "../ui/bits";
+import { getJson, send } from "../ui/net";
 import { IconCheck, IconClose, IconPlay, IconTimer } from "../ui/icons";
 import { Sheet } from "../ui/sheet";
 import { restAfterSet, restState, type RestWindow } from "@/lib/rest";
@@ -42,24 +43,26 @@ export default function Gym() {
   const [s, setS] = useState<State | null>(null);
   const [pick, setPick] = useState<SessionId | null>(null);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   const load = (p?: SessionId | null) =>
-    fetch(`/api/gym${p ? `?session=${p}` : ""}`)
-      .then((r) => r.json())
-      .then(setS);
+    getJson<State>(`/api/gym${p ? `?session=${p}` : ""}`)
+      .then((j) => (setFailed(false), setS(j)))
+      .catch(() => setFailed(true));
   useEffect(() => {
     load();
   }, []);
 
   async function post(body: any) {
     setBusy(true);
-    const r = await fetch("/api/gym", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const r = await send("/api/gym", "POST", body);
     setBusy(false);
-    if (r.ok) setS(await r.json());
+    setFailed(!r);
+    if (r) setS(await r.json());
   }
 
-  if (!s) return <div className="grid min-h-[60vh] place-items-center"><Spinner /></div>;
-  if (s.active) return <Workout s={s} post={post} busy={busy} />;
+  if (!s) return <Waiting failed={failed} retry={() => load()} />;
+  if (s.active) return <Workout s={s} post={post} busy={busy} failed={failed} />;
 
   return (
     <div className="space-y-5">
@@ -166,7 +169,7 @@ function useNow(ms = 1000) {
   return now;
 }
 
-function Workout({ s, post, busy }: { s: State; post: (b: any) => Promise<void>; busy: boolean }) {
+function Workout({ s, post, busy, failed }: { s: State; post: (b: any) => Promise<void>; busy: boolean; failed: boolean }) {
   const now = useNow();
   const [rest, setRest] = useState<{ from: number; w: RestWindow; next: string; manual: boolean } | null>(null);
   const [cancel, setCancel] = useState(false);
@@ -256,6 +259,7 @@ function Workout({ s, post, busy }: { s: State; post: (b: any) => Promise<void>;
         <ExerciseCard key={e.exerciseId} e={e} i={i} onLog={logSet} onUnlog={(n) => post({ action: "unset", workoutId: s.active!.id, exerciseId: e.exerciseId, setNo: n })} />
       ))}
 
+      {failed && <p className="text-center text-sm font-bold text-[var(--color-bad)]">Didn't save — try that again.</p>}
       <button className="btn btn-hot h-14 w-full text-base" disabled={busy} onClick={() => post({ action: "end", workoutId: s.active!.id })}>
         Finish workout
       </button>

@@ -161,6 +161,24 @@ export function Spinner() {
   return <div className="h-6 w-6 animate-spin rounded-full border-2 border-white/15 border-t-[var(--a1)]" />;
 }
 
+/** What a screen shows until its data arrives, or if it never does. */
+export function Waiting({ failed, retry }: { failed: boolean; retry: () => void }) {
+  return (
+    <div className="grid min-h-[60vh] place-items-center">
+      {failed ? (
+        <div className="flex flex-col items-center gap-4">
+          <p className="font-bold">Couldn't connect</p>
+          <button className="btn btn-hot" onClick={retry}>
+            Try again
+          </button>
+        </div>
+      ) : (
+        <Spinner />
+      )}
+    </div>
+  );
+}
+
 export function fmtDay(day: string, opts: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" }) {
   return new Date(day + "T12:00:00Z").toLocaleDateString("en-GB", { ...opts, timeZone: "UTC" });
 }

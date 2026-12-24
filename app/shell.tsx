@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
+import "./ui/net";
 import { Lock } from "./lock";
 import { Fresh } from "./fresh";
 import { Sync } from "./sync";

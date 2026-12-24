@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { imageFromClipboard, readReport } from "../ui/report";
-import { Hero, Spinner, fmtDay } from "../ui/bits";
+import { Hero, Waiting, fmtDay } from "../ui/bits";
 import { Sheet } from "../ui/sheet";
+import { getJson, send } from "../ui/net";
 import { IconPlus } from "../ui/icons";
 import { SCAN_METRICS, SEGMENTS } from "@/lib/scan";
 
@@ -14,11 +15,12 @@ const SEG_ORDER = ["la", "tr", "ra", "ll", "rl"] as const;
 export default function Body() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [log, setLog] = useState<Partial<Row> | null>(null);
+  const [failed, setFailed] = useState(false);
 
   const load = () =>
-    fetch("/api/weigh-ins")
-      .then((r) => r.json())
-      .then((d) => setRows((Array.isArray(d) ? d : d.entries ?? d.rows ?? []).map((r: any) => ({ ...r, day: String(r.day).slice(0, 10) }))));
+    getJson("/api/weigh-ins")
+      .then((d) => setRows((Array.isArray(d) ? d : d.entries ?? d.rows ?? []).map((r: any) => ({ ...r, day: String(r.day).slice(0, 10) }))))
+      .catch(() => setFailed(true));
   useEffect(() => {
     load();
     window.addEventListener("lane:data", load);
@@ -32,7 +34,7 @@ export default function Body() {
   const weights = sorted.filter((r) => r.weight_kg != null);
   const lastW = weights[weights.length - 1];
 
-  if (!rows) return <div className="grid min-h-[60vh] place-items-center"><Spinner /></div>;
+  if (!rows) return <Waiting failed={failed} retry={() => (setFailed(false), load())} />;
 
   const now = new Date();
   // Days roll over at 3 a.m., like the rest of the app.
@@ -45,7 +47,7 @@ export default function Body() {
         eyebrow="Fuel · body"
         title="Body"
         right={
-          <button className="btn btn-hot btn-icon mb-1" aria-label="Log a weigh-in" onClick={() => setLog({ day: today, at_time: nowTime })}>
+          <button className="btn btn-hot btn-icon mb-1" aria-label="Log a weigh-in" onClick={() => setLog(sorted.find((r) => r.day === today) ?? { day: today, at_time: nowTime })}>
             <IconPlus />
           </button>
         }
@@ -308,13 +310,21 @@ function LogForm({ init, onSaved }: { init: Partial<Row>; onSaved: () => void })
   async function save() {
     setBusy(true);
     const body: Record<string, any> = { day: f.day, at_time: f.at_time || null, weight_kg: f.weight_kg === "" || f.weight_kg == null ? null : Number(f.weight_kg) };
-    if (scan) for (const k of [...SCAN_KEYS, ...SEG_KEYS]) body[k] = f[k] === "" || f[k] == null ? null : Number(f[k]);
+    // A box left blank says nothing; only one you emptied is cleared.
+    if (scan)
+      for (const k of [...SCAN_KEYS, ...SEG_KEYS]) {
+        const blank = f[k] === "" || f[k] == null;
+        if (!blank) body[k] = Number(f[k]);
+        else if ((init as Record<string, unknown>)[k] != null) body[k] = null;
+      }
     if (scan && f.impedance) body.impedance = f.impedance;
     if (readFromReport.current) body.measured = true;
-    else body.bf_pct = null;
-    await fetch("/api/weigh-ins", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    // Only unticking the scan on an entry that had one removes it; a plain weight leaves the day's scan alone.
+    if (!scan && init.bf_pct != null) body.bf_pct = null;
+    const ok = await send("/api/weigh-ins", "PUT", body);
     setBusy(false);
-    onSaved();
+    if (ok) onSaved();
+    else setMsg("Didn't save — try again.");
   }
 
   return (
