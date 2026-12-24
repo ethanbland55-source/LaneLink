@@ -143,7 +143,7 @@ export type DayInput = {
   supplements?: SuppIn[];
 };
 
-export type Eaten = { recipeId: number | null; name: string | null; items: { foodId: number; grams: number }[] };
+export type Eaten = { /** The time the tick filled in, so unticking can take it back out. */ at?: string | null; recipeId: number | null; name: string | null; items: { foodId: number; grams: number }[] };
 
 export type PlannedItem = { foodId: number; name: string; grams: number; units: number | null; unitName: string | null; macros: Macros };
 export type PlannedSlot = {

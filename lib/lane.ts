@@ -211,7 +211,8 @@ export type DayRow = {
   kind: DayKind;
   sessions: StoredSession[];
   choices: Partial<Record<Slot, number | null>>;
-  times: Partial<Record<Slot, string>>;
+  /** By slot key, so a double's two post-swims have their own. */
+  times: Record<string, string>;
   treat: (Treat & { whole?: boolean }) | null;
   eaten: Record<string, Eaten>;
   set: boolean;
@@ -420,7 +421,7 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
         treat: row.treat ?? null,
         supplements: supps,
       });
-  if (plan) for (const s of plan.slots) if (row.times[s.slot]) s.at = row.times[s.slot]!;
+  if (plan) for (const s of plan.slots) if (row.times[s.key]) s.at = row.times[s.key]!;
 
   return {
     day,

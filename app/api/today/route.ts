@@ -55,7 +55,7 @@ export async function PUT(req: Request) {
   const times = { ...cur.times };
   if (b.times && typeof b.times === "object") {
     for (const [k, v] of Object.entries(b.times)) {
-      if (!(ALL_SLOTS as string[]).includes(k)) continue;
+      if (!(ALL_SLOTS as string[]).includes(k.replace(/#1$/, ""))) continue;
       if (typeof v === "string" && TIME.test(v)) (times as any)[k] = v;
       else delete (times as any)[k];
     }
@@ -99,12 +99,16 @@ export async function PUT(req: Request) {
   if (b.eaten && typeof b.eaten.key === "string") {
     const key: string = b.eaten.key;
     if (!b.eaten.on) {
-      await sql`update day_plans set eaten = eaten - ${key}::text where user_id = ${who.id} and day = ${day}`;
+      // The time goes too if the tick put it there.
+      const auto = !!times[key] && times[key] === cur.eaten[key]?.at;
+      await sql`update day_plans set eaten = eaten - ${key}::text, times = case when ${auto}::boolean then times - ${key}::text else times end
+                 where user_id = ${who.id} and day = ${day}`;
     } else {
       const s = (await buildToday(who.id, day)).plan?.slots.find((x) => x.key === key);
       if (s && !s.eaten) {
-        const had = { [key]: { recipeId: s.recipeId, name: s.recipeName, items: s.items.map((i) => ({ foodId: i.foodId, grams: i.grams })) } };
-        await sql`update day_plans set eaten = eaten || ${JSON.stringify(had)}::jsonb where user_id = ${who.id} and day = ${day}`;
+        const at = typeof b.eaten.at === "string" && TIME.test(b.eaten.at) && !times[key] ? b.eaten.at : null;
+        const had = { [key]: { at, recipeId: s.recipeId, name: s.recipeName, items: s.items.map((i) => ({ foodId: i.foodId, grams: i.grams })) } };
+        await sql`update day_plans set eaten = eaten || ${JSON.stringify(had)}::jsonb, times = times || ${JSON.stringify(at ? { [key]: at } : {})}::jsonb where user_id = ${who.id} and day = ${day}`;
       }
     }
   }

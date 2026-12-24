@@ -160,6 +160,7 @@ export default function Me() {
             className="btn btn-sm"
             onClick={async () => {
               await fetch("/api/auth?forget=1", { method: "DELETE" });
+              localStorage.removeItem("lane_day_queue");
               localStorage.removeItem("lane_device");
               location.href = "/login";
             }}

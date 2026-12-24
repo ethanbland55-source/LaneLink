@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Hero, MacroChips, MacroDonut, MacroLine, MiniSplit, Segmented, Waiting, addDaysClient, fmtDay, MACRO_COLOUR } from "./ui/bits";
-import { getJson, send } from "./ui/net";
+import { getJson } from "./ui/net";
+import { add, apply, flush, overlay, waiting, type Change } from "./ui/dayqueue";
 import { Sheet } from "./ui/sheet";
 import { IconCheck, IconChevron, IconEye, IconGym, IconMoon, IconClose, IconPill, IconScale, IconSwim, IconTreat, IconTrophy } from "./ui/icons";
 import type { Today } from "@/lib/lane";
@@ -38,6 +39,12 @@ const TREATS = [
   { label: "Dessert", kcal: 450 },
 ];
 
+/** Today in the UK, rolling over at 3 a.m. */
+function todayNow() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() - 3 * 3600_000));
+}
+const clockNow = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
+
 export default function Fuel() {
   const [day, setDay] = useState<string | null>(null);
   const [t, setT] = useState<Today | null>(null);
@@ -47,16 +54,44 @@ export default function Fuel() {
   const [sheet, setSheet] = useState<null | "focus" | "treat" | "energy" | { swap: PlannedSlot }>(null);
   const [pickKind, setPickKind] = useState(false);
 
-  const load = useCallback(async (d?: string) => {
-    setErr(false);
-    try {
-      const j = await getJson<Today>(`/api/today${d ? `?day=${d}` : ""}`);
-      setT(j);
-      setDay(j.day);
-    } catch {
-      setErr(true);
-    }
+  const [unsent, setUnsent] = useState(false);
+  const shown = useRef<string | null>(null);
+  const saves = useRef(0);
+
+  const show = useCallback((j: Today) => {
+    shown.current = j.day;
+    setT(j);
+    setDay(j.day);
   }, []);
+
+  /** Send anything waiting; each answer is the day as saved. */
+  const sync = useCallback(async () => {
+    const done = await flush((j) => {
+      saves.current++;
+      if (j.day === shown.current) show(j);
+    });
+    setUnsent(!done);
+    return done;
+  }, [show]);
+
+  const load = useCallback(
+    async (d?: string) => {
+      setErr(false);
+      try {
+        for (;;) {
+          const before = saves.current;
+          const j = await getJson<Today>(`/api/today${d ? `?day=${d}` : ""}`);
+          if (before !== saves.current) continue; // something saved meanwhile, so this copy is already old
+          show(overlay(j));
+          break;
+        }
+      } catch {
+        setErr(true);
+      }
+      if (waiting()) sync();
+    },
+    [show, sync]
+  );
 
   useEffect(() => {
     const again = () => load(day ?? undefined);
@@ -66,31 +101,44 @@ export default function Fuel() {
 
   useEffect(() => {
     load();
-    fetch("/api/library").then((r) => r.json()).then(setLib).catch(() => {});
+    getJson("/api/library").then(setLib).catch(() => {});
   }, [load]);
 
-  // Ticks go one at a time, so tapping two quickly can't cross over.
-  const ticks = useRef<Promise<unknown>>(Promise.resolve());
-  const tickNo = useRef(0);
-  function tick(key: string, on: boolean) {
-    const mark = (v: boolean) => setT((x) => (x?.plan && x.day === day ? { ...x, plan: { ...x.plan, slots: x.plan.slots.map((s) => (s.key === key ? { ...s, eaten: v } : s)) } } : x));
-    mark(on);
-    const n = ++tickNo.current;
-    ticks.current = ticks.current.then(async () => {
-      const r = await send("/api/today", "PUT", { day, eaten: { key, on } });
-      if (!r) return mark(!on);
-      const j: Today = await r.json();
-      if (n === tickNo.current) setT((x) => (x?.day === j.day ? j : x));
-    });
+  // Coming back to the app: move on if the day has rolled over, and send anything left.
+  const opened = useRef(todayNow());
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = todayNow();
+      if (now !== opened.current) {
+        const was = opened.current;
+        opened.current = now;
+        if (shown.current === was || !shown.current) load();
+      }
+      if (waiting()) sync();
+    };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("online", back);
+    const timer = setInterval(back, 10_000);
+    return () => {
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("online", back);
+      clearInterval(timer);
+    };
+  }, [load, sync]);
+
+  /** Shows at once, is kept on the phone, and is sent until the server has it. */
+  function change(body: Change) {
+    if (!day) return Promise.resolve(false);
+    add(day, body);
+    setT((x) => (x && x.day === day ? apply(x, body) : x));
+    return sync();
   }
 
-  async function put(body: Record<string, unknown>) {
-    await ticks.current;
-    if (!day) return;
+  async function put(body: Change) {
     setBusy(true);
-    const r = await send("/api/today", "PUT", { day, ...body });
+    await change(body);
     setBusy(false);
-    if (r) setT(await r.json());
   }
 
   async function setFocus(body: { focus?: Focus; focusAuto?: boolean }) {
@@ -98,10 +146,7 @@ export default function Fuel() {
     load(day ?? undefined);
   }
 
-  const today = useMemo(() => {
-    const d = new Date(Date.now() - 3 * 3600_000);
-    return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(d);
-  }, []);
+  const today = todayNow();
 
   if (!t) {
     return <Waiting failed={err} retry={() => load(day ?? undefined)} />;
@@ -259,10 +304,11 @@ export default function Fuel() {
       {/* ---- Timeline -------------------------------------------------------- */}
       {plan && (
         <section className="relative space-y-3">
+          {unsent && <p className="text-center text-[0.8rem] font-bold text-[var(--color-warn)]">Not saved yet — still trying</p>}
           <div className="absolute bottom-6 left-[19px] top-6 w-px bg-gradient-to-b from-transparent via-white/10 to-transparent" aria-hidden />
           {rows.map((r, i) =>
             r.type === "meal" ? (
-              <MealCard key={r.key} s={r.s} i={i} custom={!!(t.row.times as any)?.[r.s.slot]} onEaten={t.day <= today ? (on) => tick(r.s.key, on) : null} onSwap={() => setSheet({ swap: r.s })} onTime={(v) => put({ times: { [r.s.slot]: v } })} />
+              <MealCard key={r.key} s={r.s} i={i} custom={!!(t.row.times as any)?.[r.s.key]} onEaten={t.day <= today ? (on) => change({ eaten: { key: r.s.key, on, at: on && t.day === today ? clockNow() : null } }) : null} onSwap={() => setSheet({ swap: r.s })} onTime={(v) => change({ times: { [r.s.key]: v } })} />
             ) : (
               <SessionRow key={r.key} type={r.type} at={r.at} t={t} i={i} />
             )
