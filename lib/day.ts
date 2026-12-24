@@ -33,6 +33,7 @@
  * Everything here is pure: no database, no clock. The API passes "today" in.
  */
 
+import { pairCost, pairsIn, pairSlope } from "./pairs";
 import { profileFor } from "./foods";
 
 /* ------------------------------------------------------------------ */
@@ -143,7 +144,7 @@ export type DayInput = {
   supplements?: SuppIn[];
 };
 
-export type Eaten = { /** The time the tick filled in, so unticking can take it back out. */ at?: string | null; recipeId: number | null; name: string | null; items: { foodId: number; grams: number }[] };
+export type Eaten = { /** The time the tick filled in, so unticking can take it back out. */ at?: string | null; recipeId: number | null; name: string | null; items: { foodId: number; grams: number }[]; /** Weighed out or cooking: the grams are kept, but it isn't eaten yet. */ held?: boolean };
 
 export type PlannedItem = { foodId: number; name: string; grams: number; units: number | null; unitName: string | null; macros: Macros };
 export type PlannedSlot = {
@@ -573,6 +574,7 @@ type Var = { slot: number; food: Food; b: Bound };
  *   Σ_slots Σ_macro  w_m · ((slot macro − slot target) / scale_m)²
  * + D · Σ_macro w_m · ((day macro − day target) / scale_m)²
  * + R · Σ_items ((g − typical) / typical)²
+ * + how far foods eaten together are out of proportion (lib/pairs.ts)
  * Every term is quadratic in each g on its own, so each coordinate step is an
  * exact minimum clipped to the bounds. Twenty foods, a few hundred sweeps,
  * well under a millisecond.
@@ -585,6 +587,8 @@ function solve(vars: Var[], slotT: Macros[], dayT: Macros, fixedSlot: Macros[], 
   const R = 0.04;
 
   const g = vars.map((v) => v.b.typical);
+  const pairs = pairsIn(vars);
+  const paired = new Set(pairs.flatMap((p) => [p.a, p.b]));
   const per = vars.map((v) => ({
     protein: v.food.protein_100 / 100,
     carbs: v.food.carbs_100 / 100,
@@ -621,8 +625,20 @@ function solve(vars: Var[], slotT: Macros[], dayT: Macros, fixedSlot: Macros[], 
       const r = v.b.stiff || R;
       A += r / (t * t);
       B += (r * -t) / (t * t);
-      const next = clamp(-B / A, v.b.min, v.b.max);
-      const d = next - g[i];
+      let next = clamp(-B / A, v.b.min, v.b.max);
+      const was = g[i];
+      if (paired.has(i)) {
+        // Still convex, just not one parabola: find where the slope crosses zero.
+        let lo = v.b.min, hi = v.b.max;
+        for (let n = 0; n < 24; n++) {
+          g[i] = (lo + hi) / 2;
+          if (A * g[i] + B + pairSlope(pairs, g, i) > 0) hi = g[i];
+          else lo = g[i];
+        }
+        next = (lo + hi) / 2;
+        g[i] = was;
+      }
+      const d = next - was;
       if (Math.abs(d) > 1e-6) {
         for (const k of keys) {
           slotSum[s][k] += per[i][k] * d;
@@ -638,7 +654,8 @@ function solve(vars: Var[], slotT: Macros[], dayT: Macros, fixedSlot: Macros[], 
 }
 
 /** Round to something you can weigh, then nudge the most flexible carb and protein foods to repair the day. */
-function roundAndRepair(vars: Var[], g: number[], dayT: Macros, dayFixed: Macros): number[] {
+function roundAndRepair(vars: Var[], g: number[], dayT: Macros, dayFixed: Macros): { grams: number[]; err: number } {
+  const pairs = pairsIn(vars);
   const out = g.map((x, i) => {
     const b = vars[i].b;
     const step = b.unit ?? b.step;
@@ -651,7 +668,7 @@ function roundAndRepair(vars: Var[], g: number[], dayT: Macros, dayFixed: Macros
   };
   // Greedy: up to 40 single-step moves that reduce the weighted error.
   const err = (t: Macros) =>
-    1.4 * ((t.protein - dayT.protein) / 8) ** 2 + ((t.carbs - dayT.carbs) / 15) ** 2 + ((t.fat - dayT.fat) / 6) ** 2 + 0.6 * ((t.kcal - dayT.kcal) / 80) ** 2;
+    pairCost(pairs, out) + 1.4 * ((t.protein - dayT.protein) / 8) ** 2 + ((t.carbs - dayT.carbs) / 15) ** 2 + ((t.fat - dayT.fat) / 6) ** 2 + 0.6 * ((t.kcal - dayT.kcal) / 80) ** 2;
   for (let it = 0; it < 40; it++) {
     const base = err(totals());
     let best = -1, bestDir = 0, bestErr = base;
@@ -676,7 +693,26 @@ function roundAndRepair(vars: Var[], g: number[], dayT: Macros, dayFixed: Macros
     const b = vars[best].b;
     out[best] += bestDir * (b.unit ?? b.step);
   }
-  return out;
+  return { grams: out, err: err(totals()) };
+}
+
+/**
+ * Solve, then round. Something that only comes in big steps (a tin) is tried at
+ * each size with everything else re-solved around it, rather than rounded last
+ * and leaving the rest of the meal sized for a portion that isn't there.
+ */
+function fit(vars: Var[], slotT: Macros[], dayT: Macros, fixedSlot: Macros[], dayFixed: Macros): number[] {
+  let tries: Var[][] = [vars];
+  vars.forEach((v, i) => {
+    const { min, max, unit } = v.b;
+    if (!unit || max <= min || (max - min) / unit > 3 || tries.length > 8) return;
+    const sizes: number[] = [];
+    for (let x = min; x <= max + 1e-9; x += unit) sizes.push(x);
+    tries = tries.flatMap((t) => sizes.map((x) => t.map((w, k) => (k === i ? { ...w, b: { ...w.b, min: x, max: x, typical: x } } : w))));
+  });
+  return tries
+    .map((t) => roundAndRepair(t, solve(t, slotT, dayT, fixedSlot, dayFixed), dayT, dayFixed))
+    .reduce((a, b) => (b.err < a.err ? b : a)).grams;
 }
 
 /* ------------------------------------------------------------------ */
@@ -740,7 +776,7 @@ export function planDay(input: DayInput): DayPlan {
       const s = p.slots.find((x) => x.key === k);
       return !s || (!s.treat && as(s.items) !== as(had[k].items));
     });
-    if (moved < 0) return { ...p, slots: p.slots.map((s) => ({ ...s, eaten: s.key in had })) };
+    if (moved < 0) return { ...p, slots: p.slots.map((s) => ({ ...s, eaten: s.key in had && !had[s.key].held })) };
     const [k] = left.splice(moved, 1);
     held[k] = had[k];
   }
@@ -823,8 +859,7 @@ function layDay(input: DayInput): DayPlan {
     }
   });
 
-  const raw = solve(vars, slotT, t.target, fixedSlot, dayFixed);
-  const grams = roundAndRepair(vars, raw, t.target, dayFixed);
+  const grams = fit(vars, slotT, t.target, fixedSlot, dayFixed);
 
   const slots: PlannedSlot[] = layout.map((l, s) => {
     const r = chosen[s];

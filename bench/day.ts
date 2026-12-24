@@ -95,4 +95,32 @@ const rest2 = plan("rest", [], { ...asEaten(gymDay, "breakfast"), ...asEaten(res
 check("ticking after a change moves nothing either", grams(rest1, "dinner") === grams(rest2, "dinner") && grams(rest2, "breakfast") === grams(gymDay, "breakfast"));
 const dbl = plan("double", [{ ...swim("06:00"), slot: "am" } as Session, swim()]);
 check("a double's two post-swims tick separately", dbl.slots.filter((s) => s.slot === "post_swim").map((s) => s.key).join() === "post_swim,post_swim#1");
+// Foods eaten together stay in proportion, on his real portion limits.
+const lim = (id: number, name: string, slot: Recipe["slots"][number], items: Recipe["items"]): Recipe => ({ id, name, slots: [slot], favourite: true, items });
+const real: Recipe[] = [
+  lim(1, "Breakfast", "breakfast", [{ foodId: 1, min: 49, max: 77 }, { foodId: 2, fixed: 105 }, { foodId: 3, min: 21, max: 50 }, { foodId: 4, fixed: 250 }, { foodId: 5, min: 24, max: 26 }]),
+  lim(2, "Lunch", "lunch", [{ foodId: 6, min: 160, max: 240 }, { foodId: 7, min: 112, max: 224 }, { foodId: 8, min: 25, max: 50 }, { foodId: 9, min: 60, max: 100 }]),
+  lim(3, "Pre Swim", "pre_swim", [{ foodId: 10, min: 45, max: 80 }]),
+  lim(4, "Post Swim", "post_swim", [{ foodId: 11, min: 390, max: 450 }, { foodId: 12, min: 75, max: 115 }, { foodId: 3, min: 10, max: 26 }]),
+  lim(5, "Post Gym", "post_gym", [{ foodId: 13, fixed: 43 }, { foodId: 14, min: 15, max: 28 }]),
+  lim(6, "Dinner", "dinner", [{ foodId: 15, min: 190, max: 250 }, { foodId: 16, min: 90, max: 170 }, { foodId: 9, min: 60, max: 100 }]),
+];
+const tins = foods.map((f) => (f.id === 7 ? { ...f, unit_grams: 112, unit_name: "tin" } : f.id === 1 ? { ...f, unit_grams: 7, unit_name: "cake" } : f));
+const realDay = (kind: DayKind, sessions: Session[], steer: number, eaten = {}) => planDay({ body, focus: "lean", steer, kind, sessions, foods: tins, recipes: real, choices: {}, eaten });
+for (const [kind, ses] of [["gym", [gym()]], ["swim", [swim()]], ["swim_gym", [gym(), swim()]], ["rest", []]] as [DayKind, Session[]][])
+  for (const steer of [-0.05, 0, 0.05]) {
+    const p = realDay(kind, ses, steer);
+    const g = (slot: string, id: number) => p.slots.find((s) => s.slot === slot)?.items.find((i) => i.foodId === id)?.grams ?? 0;
+    const bad = [
+      g("breakfast", 3) / (g("breakfast", 1) / 7) < 2.8 && "honey per rice cake",
+      g("lunch", 8) / g("lunch", 7) < 0.17 && "dry tuna",
+      g("lunch", 8) / g("lunch", 7) > 0.45 && "too much mayo",
+      g("post_gym", 14) / 43 > 0.56 && g("post_gym", 14) > 0 && "too much peanut butter",
+    ].filter(Boolean);
+    check(`${kind} ${steer}: plates in proportion`, !bad.length, bad.join(", "));
+    if (kind !== "rest") check(`${kind} ${steer}: macros still hit`, Math.abs(p.totals.protein - p.target.protein) <= 10 && Math.abs(p.totals.carbs - p.target.carbs) <= 15 && Math.abs(p.totals.fat - p.target.fat) <= 10, JSON.stringify([p.totals, p.target]));
+  }
+const hold = { lunch: { recipeId: 2, name: "Lunch", held: true, items: [{ foodId: 6, grams: 190 }, { foodId: 7, grams: 224 }, { foodId: 8, grams: 40 }, { foodId: 9, grams: 75 }] } };
+const hd = realDay("gym", [gym()], 0, hold).slots.find((s) => s.slot === "lunch")!;
+check("a held meal keeps its grams and isn't eaten", !hd.eaten && hd.items.map((i) => i.grams).join() === "190,224,40,75");
 process.exit(fails ? 1 : 0);
