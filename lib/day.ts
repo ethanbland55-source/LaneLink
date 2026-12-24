@@ -873,7 +873,8 @@ function layDay(input: DayInput): DayPlan {
         foodId: v.food.id,
         name: v.food.name,
         grams: Math.round(gr),
-        units: v.b.unit ? Math.round(gr / v.b.unit) : null,
+        // Only when it's a whole number of them: 150 g of tuna isn't "1 tin".
+        units: v.b.unit && Math.abs(gr / v.b.unit - Math.round(gr / v.b.unit)) < 0.05 ? Math.round(gr / v.b.unit) : null,
         unitName: v.b.unitName,
         macros: round(macrosOf(v.food, gr)),
       });

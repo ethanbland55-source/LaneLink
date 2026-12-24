@@ -124,4 +124,6 @@ const hold = { lunch: { recipeId: 2, name: "Lunch", held: true, items: [{ foodId
 const hd = realDay("gym", [gym()], 0, hold).slots.find((s) => s.slot === "lunch")!;
 check("tuna can be weighed between tins", realDay("gym", [gym()], 0).slots.find((s) => s.slot === "lunch")!.items.some((i) => i.foodId === 7 && i.grams > 112 && i.grams <= 150 && i.units == null));
 check("a held meal keeps its grams and isn't eaten", !hd.eaten && hd.items.map((i) => i.grams).join() === "190,224,40,75");
+const part = realDay("gym", [gym()], 0, { lunch: { ...hold.lunch, items: hold.lunch.items.map((i) => (i.foodId === 7 ? { ...i, grams: 150 } : i)) } }).slots.find((s) => s.slot === "lunch")!;
+check("part of a tin shows as grams", part.items[1].units == null && hd.items[1].units === 2);
 process.exit(fails ? 1 : 0);
