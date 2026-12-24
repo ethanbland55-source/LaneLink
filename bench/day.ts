@@ -73,4 +73,26 @@ check("taper protects fuel", prot.target.kcal >= k("perform", "swim", [swim()]) 
 const tr = planDay({ body, focus: "balanced", steer: 0, kind: "swim", sessions: [swim()], foods, recipes, choices: {}, treat: { slot: "dinner", label: "Pizza", kcal: 1100, protein: 45, carbs: 120, fat: 45 } });
 check("treat dinner kept", tr.slots.find((s) => s.slot === "dinner")?.recipeName === "Pizza");
 check("treat day within 10%", Math.abs(tr.totals.kcal - tr.target.kcal) / tr.target.kcal < 0.1, `${tr.totals.kcal} vs ${tr.target.kcal}`);
+// Ticked meals keep their grams whatever the day becomes, and the rest makes up the difference.
+const plan = (kind: DayKind, sessions: Session[], eaten = {}) => planDay({ body, focus: "lean", steer: 0, kind, sessions, foods, recipes, choices: {}, eaten });
+const asEaten = (p: ReturnType<typeof plan>, key: string) => {
+  const s = p.slots.find((x) => x.key === key)!;
+  return { [key]: { recipeId: s.recipeId, name: s.recipeName, items: s.items.map((i) => ({ foodId: i.foodId, grams: i.grams })) } };
+};
+const grams = (p: ReturnType<typeof plan>, key: string) => JSON.stringify(p.slots.find((x) => x.key === key)?.items.map((i) => [i.name, i.grams, i.units]));
+const gymDay = plan("gym", [gym()]);
+const had = { ...asEaten(gymDay, "breakfast"), ...asEaten(gymDay, "post_gym") };
+const same = plan("gym", [gym()], had);
+check("ticking changes nothing", ["breakfast", "lunch", "post_gym", "dinner"].every((x) => grams(same, x) === grams(gymDay, x)));
+for (const [kind, ses] of [["rest", []], ["swim_gym", [gym(), swim()]], ["double", [{ ...swim("06:00"), slot: "am" } as Session, swim()]]] as [DayKind, Session[]][]) {
+  const p = plan(kind, ses, had);
+  check(`gym -> ${kind}: eaten meals unchanged`, grams(p, "breakfast") === grams(gymDay, "breakfast") && grams(p, "post_gym") === grams(gymDay, "post_gym"));
+  check(`gym -> ${kind}: day still within 8%`, Math.abs(p.totals.kcal - p.target.kcal) / p.target.kcal < 0.08, `${p.totals.kcal} vs ${p.target.kcal}`);
+}
+// Changed to rest after breakfast, then ticking lunch leaves dinner where it was.
+const rest1 = plan("rest", [], asEaten(gymDay, "breakfast"));
+const rest2 = plan("rest", [], { ...asEaten(gymDay, "breakfast"), ...asEaten(rest1, "lunch") });
+check("ticking after a change moves nothing either", grams(rest1, "dinner") === grams(rest2, "dinner") && grams(rest2, "breakfast") === grams(gymDay, "breakfast"));
+const dbl = plan("double", [{ ...swim("06:00"), slot: "am" } as Session, swim()]);
+check("a double's two post-swims tick separately", dbl.slots.filter((s) => s.slot === "post_swim").map((s) => s.key).join() === "post_swim,post_swim#1");
 process.exit(fails ? 1 : 0);

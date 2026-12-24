@@ -35,7 +35,7 @@ let schemaReady: Promise<void> | null = null;
  * a database stamped with an older number runs the whole migration again, and
  * every statement in it is `if not exists`, so running it again is harmless.
  */
-const SCHEMA_VERSION = "2026-12-21.3-imp";
+const SCHEMA_VERSION = "2026-12-24.1-eaten";
 
 /**
  * Creates the tables if they don't exist, adds any columns a newer version
@@ -723,6 +723,8 @@ async function createSchema() {
     updated_at timestamptz not null default now(),
     primary key (user_id, day)
   )`;
+  // Meals ticked off, with the grams as eaten: { breakfast: { recipeId, name, items: [{ foodId, grams }] } }.
+  await sql`alter table day_plans add column if not exists eaten jsonb not null default '{}'::jsonb`;
 
   // --- Swimming -------------------------------------------------------------
   await sql`create table if not exists swim_sessions (

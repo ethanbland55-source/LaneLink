@@ -5,7 +5,7 @@
 
 import { sql } from "./db";
 import { ensureLibrary, listFoods, listRecipes, listSupps } from "./library";
-import { planDay, kindDef, DEFAULT_SWIM, DEFAULT_GYM, type Body, type DayKind, type DayPlan, type Focus, type Session, type Slot, type Treat } from "./day";
+import { planDay, kindDef, DEFAULT_SWIM, DEFAULT_GYM, type Body, type DayKind, type DayPlan, type Eaten, type Focus, type Session, type Slot, type Treat } from "./day";
 import { coach, type CoachOut } from "./coach";
 import { isScan, trendLine, type WeighIn } from "./trend";
 import { SEGMENT_KEYS, EXTRA_KEYS } from "./scan";
@@ -213,6 +213,7 @@ export type DayRow = {
   choices: Partial<Record<Slot, number | null>>;
   times: Partial<Record<Slot, string>>;
   treat: (Treat & { whole?: boolean }) | null;
+  eaten: Record<string, Eaten>;
   set: boolean;
 };
 
@@ -242,6 +243,7 @@ export async function readDayRow(userId: number, day: string): Promise<DayRow> {
       choices: r.choices ?? {},
       times: r.times ?? {},
       treat: r.treat ?? null,
+      eaten: r.eaten ?? {},
       set: true,
     };
   }
@@ -252,7 +254,7 @@ export async function readDayRow(userId: number, day: string): Promise<DayRow> {
      order by day desc`) as any[];
   const same = past.find((p) => weekdayOf(iso(p.day)) === wd);
   const kind = (same?.kind as DayKind) ?? "swim";
-  return { kind, sessions: skeleton(kind, ((same?.sessions ?? []) as StoredSession[]).map((x) => ({ ...x, at: null }))), choices: {}, times: {}, treat: null, set: false };
+  return { kind, sessions: skeleton(kind, ((same?.sessions ?? []) as StoredSession[]).map((x) => ({ ...x, at: null }))), choices: {}, times: {}, treat: null, eaten: {}, set: false };
 }
 
 /** The day's kind once this much training has really happened. Only ever adds. */
@@ -413,6 +415,7 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
         foods,
         recipes,
         choices: row.choices,
+        eaten: row.eaten,
         seed: Math.floor(Date.parse(day) / 86400000),
         treat: row.treat ?? null,
         supplements: supps,

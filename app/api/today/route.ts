@@ -90,5 +90,23 @@ export async function PUT(req: Request) {
     on conflict (user_id, day) do update set
       kind = excluded.kind, sessions = excluded.sessions, choices = excluded.choices,
       times = excluded.times, treat = excluded.treat, updated_at = now()`;
+
+  // Picking a different meal for a slot means the ticked one isn't what you had.
+  for (const slot of Object.keys(b.choices ?? {})) {
+    await sql`update day_plans set eaten = eaten - ${slot}::text - ${slot + "#1"}::text where user_id = ${who.id} and day = ${day}`;
+  }
+  // Ticked: keep the meal exactly as shown. Each tick touches only its own key.
+  if (b.eaten && typeof b.eaten.key === "string") {
+    const key: string = b.eaten.key;
+    if (!b.eaten.on) {
+      await sql`update day_plans set eaten = eaten - ${key}::text where user_id = ${who.id} and day = ${day}`;
+    } else {
+      const s = (await buildToday(who.id, day)).plan?.slots.find((x) => x.key === key);
+      if (s && !s.eaten) {
+        const had = { [key]: { recipeId: s.recipeId, name: s.recipeName, items: s.items.map((i) => ({ foodId: i.foodId, grams: i.grams })) } };
+        await sql`update day_plans set eaten = eaten || ${JSON.stringify(had)}::jsonb where user_id = ${who.id} and day = ${day}`;
+      }
+    }
+  }
   return NextResponse.json(await buildToday(who.id, day));
 }

@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Hero, MacroChips, MacroDonut, MacroLine, MiniSplit, Segmented, Waiting, addDaysClient, fmtDay, MACRO_COLOUR } from "./ui/bits";
 import { getJson, send } from "./ui/net";
 import { Sheet } from "./ui/sheet";
-import { IconChevron, IconEye, IconGym, IconMoon, IconClose, IconPill, IconScale, IconSwim, IconTreat, IconTrophy } from "./ui/icons";
+import { IconCheck, IconChevron, IconEye, IconGym, IconMoon, IconClose, IconPill, IconScale, IconSwim, IconTreat, IconTrophy } from "./ui/icons";
 import type { Today } from "@/lib/lane";
 import type { DayKind, Focus, PlannedSlot, Slot } from "@/lib/day";
 import { DAY_KINDS, FOCUS } from "@/lib/day";
@@ -69,7 +69,23 @@ export default function Fuel() {
     fetch("/api/library").then((r) => r.json()).then(setLib).catch(() => {});
   }, [load]);
 
+  // Ticks go one at a time, so tapping two quickly can't cross over.
+  const ticks = useRef<Promise<unknown>>(Promise.resolve());
+  const tickNo = useRef(0);
+  function tick(key: string, on: boolean) {
+    const mark = (v: boolean) => setT((x) => (x?.plan && x.day === day ? { ...x, plan: { ...x.plan, slots: x.plan.slots.map((s) => (s.key === key ? { ...s, eaten: v } : s)) } } : x));
+    mark(on);
+    const n = ++tickNo.current;
+    ticks.current = ticks.current.then(async () => {
+      const r = await send("/api/today", "PUT", { day, eaten: { key, on } });
+      if (!r) return mark(!on);
+      const j: Today = await r.json();
+      if (n === tickNo.current) setT((x) => (x?.day === j.day ? j : x));
+    });
+  }
+
   async function put(body: Record<string, unknown>) {
+    await ticks.current;
     if (!day) return;
     setBusy(true);
     const r = await send("/api/today", "PUT", { day, ...body });
@@ -246,7 +262,7 @@ export default function Fuel() {
           <div className="absolute bottom-6 left-[19px] top-6 w-px bg-gradient-to-b from-transparent via-white/10 to-transparent" aria-hidden />
           {rows.map((r, i) =>
             r.type === "meal" ? (
-              <MealCard key={r.key} s={r.s} i={i} custom={!!(t.row.times as any)?.[r.s.slot]} onSwap={() => setSheet({ swap: r.s })} onTime={(v) => put({ times: { [r.s.slot]: v } })} />
+              <MealCard key={r.key} s={r.s} i={i} custom={!!(t.row.times as any)?.[r.s.slot]} onEaten={t.day <= today ? (on) => tick(r.s.key, on) : null} onSwap={() => setSheet({ swap: r.s })} onTime={(v) => put({ times: { [r.s.slot]: v } })} />
             ) : (
               <SessionRow key={r.key} type={r.type} at={r.at} t={t} i={i} />
             )
@@ -312,13 +328,13 @@ export default function Fuel() {
 
 /* -------------------------------------------------------------------- */
 
-function MealCard({ s, i, custom, onSwap, onTime }: { s: PlannedSlot; i: number; custom: boolean; onSwap: () => void; onTime: (v: string | null) => void }) {
+function MealCard({ s, i, custom, onEaten, onSwap, onTime }: { s: PlannedSlot; i: number; custom: boolean; onEaten: ((on: boolean) => void) | null; onSwap: () => void; onTime: (v: string | null) => void }) {
   const [open, setOpen] = useState(false);
   return (
     <article className="rise relative pl-12" style={{ animationDelay: `${0.12 + i * 0.04}s` }}>
       <div
         className="absolute left-[11px] top-5 h-[17px] w-[17px] rounded-full border-2"
-        style={{ borderColor: "var(--a1)", background: s.treat ? "var(--a1)" : "var(--color-ink)", boxShadow: "0 0 14px color-mix(in oklab, var(--a1) 60%, transparent)" }}
+        style={{ borderColor: "var(--a1)", background: s.treat || s.eaten ? "var(--a1)" : "var(--color-ink)", transition: "background .25s", boxShadow: "0 0 14px color-mix(in oklab, var(--a1) 60%, transparent)" }}
       />
       <div className="panel p-4">
         <div className="flex items-start gap-3">
@@ -340,13 +356,23 @@ function MealCard({ s, i, custom, onSwap, onTime }: { s: PlannedSlot; i: number;
           </div>
           {s.items.length > 0 && (
             <button
-              className="btn btn-icon btn-sm -mr-1"
+              className={`btn btn-icon btn-sm !h-[38px] !min-h-0 !w-[38px] !p-0 ${onEaten ? "" : "-mr-1"}`}
               aria-label={open ? "Hide amounts" : "Show amounts"}
               aria-expanded={open}
               onClick={() => setOpen((o) => !o)}
               style={open ? { background: "color-mix(in oklab, var(--a1) 22%, transparent)", color: "var(--color-text)" } : {}}
             >
               <IconEye size={18} off={open} />
+            </button>
+          )}
+          {onEaten && (s.items.length > 0 || s.treat) && (
+            <button
+              className="tick press"
+              aria-label={`${s.label} eaten`}
+              aria-pressed={s.eaten}
+              onClick={() => onEaten(!s.eaten)}
+            >
+              <IconCheck size={19} />
             </button>
           )}
         </div>
@@ -359,7 +385,7 @@ function MealCard({ s, i, custom, onSwap, onTime }: { s: PlannedSlot; i: number;
             ))}
           </div>
         )}
-        <div className="mt-3">
+        <div className="mt-3 transition-opacity duration-300" style={{ opacity: s.eaten ? 0.45 : 1 }}>
           <MiniSplit m={s.macros} />
           <div className="mt-2">
             <MacroChips m={s.macros} compact />

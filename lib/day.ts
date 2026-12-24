@@ -135,15 +135,22 @@ export type DayInput = {
   recipes: Recipe[];
   /** Pinned recipe per slot for today. Missing = the engine picks. */
   choices: Partial<Record<Slot, number | null>>;
+  /** Meals already ticked off, by slot key. They keep their grams; the rest of the day works around them. */
+  eaten?: Record<string, Eaten>;
   /** Day number, for gentle rotation between equally good recipes. */
   seed?: number;
   treat?: Treat | null;
   supplements?: SuppIn[];
 };
 
+export type Eaten = { recipeId: number | null; name: string | null; items: { foodId: number; grams: number }[] };
+
 export type PlannedItem = { foodId: number; name: string; grams: number; units: number | null; unitName: string | null; macros: Macros };
 export type PlannedSlot = {
   slot: Slot;
+  /** The slot, plus "#1" for the second of its kind on a double day. */
+  key: string;
+  eaten: boolean;
   label: string;
   at: string | null;
   recipeId: number | null;
@@ -714,14 +721,48 @@ export function placeSupp(sp: SuppIn, layout: { slot: Slot }[], training: boolea
   return layout.length ? 0 : -1;
 }
 
+/**
+ * The day, with ticked meals held at what was eaten.
+ *
+ * A meal is only pinned down once the plan would otherwise have moved it, one
+ * meal at a time in eating order. So ticking something off never nudges the
+ * meals still to come; only a real change to the day does.
+ */
 export function planDay(input: DayInput): DayPlan {
+  const had = input.eaten ?? {};
+  const held: Record<string, Eaten> = {};
+  const rank = (k: string) => ALL_SLOTS.indexOf(k.split("#")[0] as Slot) + (k.includes("#") ? 0.5 : 0);
+  const left = Object.keys(had).sort((a, b) => rank(a) - rank(b));
+  for (;;) {
+    const p = layDay({ ...input, eaten: held });
+    const as = (items: { foodId: number; grams: number }[]) => items.map((i) => `${i.foodId}:${i.grams}`).join();
+    const moved = left.findIndex((k) => {
+      const s = p.slots.find((x) => x.key === k);
+      return !s || (!s.treat && as(s.items) !== as(had[k].items));
+    });
+    if (moved < 0) return { ...p, slots: p.slots.map((s) => ({ ...s, eaten: s.key in had })) };
+    const [k] = left.splice(moved, 1);
+    held[k] = had[k];
+  }
+}
+
+function layDay(input: DayInput): DayPlan {
   const t = dayTargets(input);
   const foods = new Map(input.foods.map((f) => [f.id, f]));
   const bySlot = new Map<Slot, Recipe[]>();
   for (const r of input.recipes) for (const s of r.slots) bySlot.set(s, [...(bySlot.get(s) ?? []), r]);
 
   const available = new Set<Slot>([...bySlot.keys()]);
-  const layout = slotsFor(input.sessions, available);
+  const base: { slot: Slot; at: string | null }[] = slotsFor(input.sessions, available);
+  const keyed = (l: typeof base) => l.map((x, i) => {
+    const nth = l.slice(0, i).filter((y) => y.slot === x.slot).length;
+    return nth ? `${x.slot}#${nth}` : x.slot;
+  });
+  // A meal you've had stays on the day even if the day no longer calls for it.
+  const eaten = input.eaten ?? {};
+  for (const k of Object.keys(eaten)) if (!keyed(base).includes(k)) base.push({ slot: k.split("#")[0] as Slot, at: null });
+  const layout = base;
+  const keys = keyed(layout);
   const notes = [...t.notes];
 
   // A treat replaces a slot's meal (or sits on top as an extra).
@@ -730,6 +771,8 @@ export function planDay(input: DayInput): DayPlan {
 
   const chosen: (Recipe | null)[] = layout.map((l, i) => {
     if (treat && treat.slot === l.slot) return null;
+    const had = eaten[keys[i]];
+    if (had?.items.length) return { id: had.recipeId ?? 0, name: had.name ?? "", slots: [l.slot], favourite: false, items: had.items.map((x) => ({ foodId: x.foodId })) };
     const pinnedId = input.choices[l.slot];
     const cands = bySlot.get(l.slot) ?? [];
     if (pinnedId != null) {
@@ -770,9 +813,13 @@ export function planDay(input: DayInput): DayPlan {
   const vars: Var[] = [];
   chosen.forEach((r, s) => {
     if (!r) return;
-    for (const it of r.items) {
+    const had = eaten[keys[s]]?.items;
+    for (const [k, it] of r.items.entries()) {
       const f = foods.get(it.foodId);
-      if (f) vars.push({ slot: s, food: f, b: boundFor(f, it) });
+      if (!f) continue;
+      const b = boundFor(f, it);
+      const g = had?.length ? had[k].grams : null;
+      vars.push({ slot: s, food: f, b: g == null ? b : { ...b, min: g, max: g, typical: Math.max(1, g) } });
     }
   });
 
@@ -800,10 +847,12 @@ export function planDay(input: DayInput): DayPlan {
     const m = isTreat ? round(fixedSlot[s]) : round(add(sum(items.map((x) => x.macros)), suppM));
     return {
       slot: l.slot,
+      key: keys[s],
+      eaten: keys[s] in eaten,
       label: SLOT_LABEL[l.slot],
       at: l.at,
-      recipeId: r?.id ?? null,
-      recipeName: isTreat ? treat!.label : r?.name ?? null,
+      recipeId: r?.id || null,
+      recipeName: isTreat ? treat!.label : r?.name || null,
       pinned: input.choices[l.slot] != null,
       items,
       macros: m,
