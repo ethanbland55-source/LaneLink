@@ -544,8 +544,10 @@ export function boundFor(f: Food, it?: RecipeItem): Bound {
   let cls = f.food_class || prof.cls;
   if (cls === "grain") cls = f.kcal_100 > 250 ? "grain_dry" : "grain_cooked";
   const [cmin, ctyp, cmax] = CLASS_PORTION[cls] ?? CLASS_PORTION.other;
-  const unit = f.unit_grams ?? prof.unitGrams ?? null;
-  const unitName = f.unit_name ?? prof.unitName ?? null;
+  let unit = f.unit_grams ?? prof.unitGrams ?? null;
+  let unitName = f.unit_name ?? prof.unitName ?? null;
+  // A range narrower than one tin or scoop only makes sense weighed out.
+  if (unit && it?.min != null && it?.max != null && it.max > it.min && it.max - it.min < unit) unit = unitName = null;
   if (it?.fixed != null && it.fixed > 0) {
     return { min: it.fixed, max: it.fixed, typical: it.fixed, step: 1, unit: null, unitName: null, stiff: 0 };
   }

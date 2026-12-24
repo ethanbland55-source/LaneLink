@@ -98,14 +98,14 @@ check("a double's two post-swims tick separately", dbl.slots.filter((s) => s.slo
 // Foods eaten together stay in proportion, on his real portion limits.
 const lim = (id: number, name: string, slot: Recipe["slots"][number], items: Recipe["items"]): Recipe => ({ id, name, slots: [slot], favourite: true, items });
 const real: Recipe[] = [
-  lim(1, "Breakfast", "breakfast", [{ foodId: 1, min: 49, max: 77 }, { foodId: 2, fixed: 105 }, { foodId: 3, min: 21, max: 50 }, { foodId: 4, fixed: 250 }, { foodId: 5, min: 24, max: 26 }]),
-  lim(2, "Lunch", "lunch", [{ foodId: 6, min: 160, max: 240 }, { foodId: 7, min: 112, max: 224 }, { foodId: 8, min: 25, max: 50 }, { foodId: 9, min: 60, max: 100 }]),
+  lim(1, "Breakfast", "breakfast", [{ foodId: 1, min: 49, max: 77 }, { foodId: 2, fixed: 105 }, { foodId: 3, min: 21, max: 50 }, { foodId: 4, fixed: 250 }, { foodId: 5, min: 30, max: 33 }]),
+  lim(2, "Lunch", "lunch", [{ foodId: 6, min: 80, max: 150 }, { foodId: 7, min: 112, max: 150 }, { foodId: 8, min: 25, max: 50 }, { foodId: 9, min: 60, max: 100 }]),
   lim(3, "Pre Swim", "pre_swim", [{ foodId: 10, min: 45, max: 80 }]),
   lim(4, "Post Swim", "post_swim", [{ foodId: 11, min: 390, max: 450 }, { foodId: 12, min: 75, max: 115 }, { foodId: 3, min: 10, max: 26 }]),
   lim(5, "Post Gym", "post_gym", [{ foodId: 13, fixed: 43 }, { foodId: 14, min: 15, max: 28 }]),
-  lim(6, "Dinner", "dinner", [{ foodId: 15, min: 190, max: 250 }, { foodId: 16, min: 90, max: 170 }, { foodId: 9, min: 60, max: 100 }]),
+  lim(6, "Dinner", "dinner", [{ foodId: 15, min: 190, max: 300 }, { foodId: 16, min: 70, max: 170 }, { foodId: 9, min: 60, max: 100 }]),
 ];
-const tins = foods.map((f) => (f.id === 7 ? { ...f, unit_grams: 112, unit_name: "tin" } : f.id === 1 ? { ...f, unit_grams: 7, unit_name: "cake" } : f));
+const tins = foods.map((f) => (f.id === 7 ? { ...f, unit_grams: 112, unit_name: "tin" } : f.id === 6 ? F(6, "Pasta", 340, 12.7, 67.9, 0.9) : f.id === 1 ? { ...f, unit_grams: 7, unit_name: "cake" } : f));
 const realDay = (kind: DayKind, sessions: Session[], steer: number, eaten = {}) => planDay({ body, focus: "lean", steer, kind, sessions, foods: tins, recipes: real, choices: {}, eaten });
 for (const [kind, ses] of [["gym", [gym()]], ["swim", [swim()]], ["swim_gym", [gym(), swim()]], ["rest", []]] as [DayKind, Session[]][])
   for (const steer of [-0.05, 0, 0.05]) {
@@ -122,5 +122,6 @@ for (const [kind, ses] of [["gym", [gym()]], ["swim", [swim()]], ["swim_gym", [g
   }
 const hold = { lunch: { recipeId: 2, name: "Lunch", held: true, items: [{ foodId: 6, grams: 190 }, { foodId: 7, grams: 224 }, { foodId: 8, grams: 40 }, { foodId: 9, grams: 75 }] } };
 const hd = realDay("gym", [gym()], 0, hold).slots.find((s) => s.slot === "lunch")!;
+check("tuna can be weighed between tins", realDay("gym", [gym()], 0).slots.find((s) => s.slot === "lunch")!.items.some((i) => i.foodId === 7 && i.grams > 112 && i.grams <= 150 && i.units == null));
 check("a held meal keeps its grams and isn't eaten", !hd.eaten && hd.items.map((i) => i.grams).join() === "190,224,40,75");
 process.exit(fails ? 1 : 0);
