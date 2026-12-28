@@ -179,16 +179,19 @@ export type SwimRow = {
   at: string | null;
 };
 
+/** Totals come from the text each time, so a set saved before the reader improved is corrected too. */
 export function toSwim(r: any): SwimRow {
+  const t = parseSet(String(r.raw ?? "")).totals;
+  const read = t.distance > 0;
   return {
     id: Number(r.id),
     day: iso(r.day),
     slot: r.slot === "am" ? "am" : "pm",
     title: String(r.title ?? ""),
     raw: String(r.raw ?? ""),
-    distance: Number(r.distance_m) || 0,
-    load: Number(r.load) || 0,
-    estMin: Number(r.est_min) || 0,
+    distance: read ? Math.round(t.distance) : Number(r.distance_m) || 0,
+    load: read ? t.load : Number(r.load) || 0,
+    estMin: read ? Math.round(t.estMinutes) : Number(r.est_min) || 0,
     rpe: num(r.rpe),
     source: String(r.source ?? "text"),
     at: r.at_time ?? null,

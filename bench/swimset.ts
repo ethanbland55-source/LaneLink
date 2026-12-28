@@ -48,8 +48,8 @@ check("ex1 strokes (choice 200, free 3400)", p1.totals.byStroke.choice === 200 &
 // zones: Z1 600(WU)+600(200 easy x3)+200(CD)=1400; Z2 400(pre)+200(pull)=600; Z3 1200 (desc); Z5 400
 check("ex1 zones", JSON.stringify(p1.totals.byZone) === JSON.stringify({ 1: 1400, 2: 600, 3: 1200, 4: 0, 5: 400 }), p1.totals.byZone);
 check("ex1 hardMetres 1600 and load 94", p1.totals.hardMetres === 1600 && p1.totals.load === 94, [p1.totals.hardMetres, p1.totals.load]);
-// time: 380+240+480+1650+480+166.6+190 = 3586.6 s = 59.8 min
-check("ex1 estMinutes 59.8", near(p1.totals.estMinutes, 59.8), p1.totals.estMinutes);
+// time: 340+240+480+1590+480+147+170 = 3447 s = 57.5 min
+check("ex1 estMinutes 57.5", near(p1.totals.estMinutes, 57.5), p1.totals.estMinutes);
 check("ex1 no warnings", p1.warnings.length === 0, p1.warnings);
 
 // ---- Example 2: 600+600+2000+100+300 = 3600
@@ -58,21 +58,21 @@ check("ex2 total 3600", p2.totals.distance === 3600, p2.totals.distance);
 check("ex2 mixed 600, im 600, fly 100, free 2300", p2.totals.byStroke.mixed === 600 && p2.totals.byStroke.im === 600 && p2.totals.byStroke.fly === 100 && p2.totals.byStroke.free === 2300, p2.totals.byStroke);
 // load: Z1 1500*1/100=15 + Z3 2000*3/100=60 + Z4 100*5/100=5 = 80
 check("ex2 load 80", p2.totals.load === 80, p2.totals.load);
-// time: 570+630+1700+(80.64+120)+285 = 3385.64 s = 56.4 min
-check("ex2 estMinutes 56.4", near(p2.totals.estMinutes, 56.4), p2.totals.estMinutes);
+// time: 510+630+1700+(72.8+120)+255 = 3287.8 s = 54.8 min
+check("ex2 estMinutes 54.8", near(p2.totals.estMinutes, 54.8), p2.totals.estMinutes);
 check("ex2 rest and zone on '4 x 25 fly fast r:30'", (() => { const i = expand(p2).find((e) => e.item.stroke === "fly"); return !!i && i.item.restSec === 30 && i.item.zone === 4 && !i.item.zoneInferred; })());
 
-// ---- Example 3: 2*(200+100) = 600 ; load 400*5/100 + 200*1/100 = 22 ; time (220*2)+(190)=630 s = 10.5
+// ---- Example 3: 2*(200+100) = 600 ; load 400*5/100 + 200*1/100 = 22 ; time (220*2)+(170)=610 s = 10.2
 const p3 = parseSet(EX3);
 check("ex3 indented repeat total 600", p3.totals.distance === 600, p3.totals.distance);
-check("ex3 load 22, est 10.5", p3.totals.load === 22 && near(p3.totals.estMinutes, 10.5), [p3.totals.load, p3.totals.estMinutes]);
+check("ex3 load 22, est 10.2", p3.totals.load === 22 && near(p3.totals.estMinutes, 10.2), [p3.totals.load, p3.totals.estMinutes]);
 check("ex3 first item back @55 note 'hold'", (() => { const i = first(EX3); return i.stroke === "back" && i.intervalSec === 55 && i.zone === 4 && i.note === "hold"; })(), first(EX3));
 
-// ---- Example 4: 1500 + 3*(200+100) = 2400 ; time 1275 + 3*(166.6+114.75) = 2119.05 s = 35.3
+// ---- Example 4: 1500 + 3*(200+100) = 2400 ; time 1125 + 3*(147+101.25) = 1869.75 s = 31.2
 const p4 = parseSet(EX4);
 check("ex4 rounds total 2400", p4.totals.distance === 2400, p4.totals.distance);
 check("ex4 unlabeled leading lines -> 'Set', pull paddles", p4.sections[0].label === "Set" && expand(p4).some((e) => e.item.kind === "pull" && e.item.equipment[0] === "paddles"));
-check("ex4 estMinutes 35.3", near(p4.totals.estMinutes, 35.3), p4.totals.estMinutes);
+check("ex4 estMinutes 31.2", near(p4.totals.estMinutes, 31.2), p4.totals.estMinutes);
 
 // ---- Single-line examples
 const odd = first("16x25 (odd fly, even free) @30");
@@ -108,7 +108,56 @@ check("nested inline repeat total 1600 and multiplied reps 12", nest.totals.dist
 check("3 x (4 x 100) expands to 12 reps", expand(parseSet("3 x (4 x 100 free, 200 easy)"))[0].reps === 12);
 check("'x2' and '2 x' headers", dist("x2\n  100\n  50") === 300 && dist("2 x\n  100") === 200);
 check("deeper indent nests", dist("2x\n  3x\n    50\n  100") === 500, dist("2x\n  3x\n    50\n  100"));
-check("header with nothing under it -> warning, no crash", (() => { const p = parseSet("2x\n100"); return p.warnings.length === 1 && p.totals.distance === 100; })());
+check("header with nothing under it -> warning, no crash", (() => { const p = parseSet("100\n\n2x"); return p.warnings.length === 1 && p.totals.distance === 100; })());
+
+// ---- Rest, and rounds without indenting (typed on a phone)
+const aer = `WU 400 Free/Back
+
+6x50 Drill Alt Back/Free
+
+200 Steady Free @10s Rest
+150 Steady Free @10s Rest
+100 Steady Free @10s Rest
+50 Steady Free @10s Rest
+
+3 Mins Rest
+
+200 Steady Free @10s Rest
+150 Steady Free @10s Rest
+100 Steady Free @10s Rest
+50 Steady Free @10s Rest
+
+3 Mins Rest
+
+200 Steady Back @10s Rest 3 UW Kick Off Every Wall
+150 Steady Back @10s Rest 3 UW Kick Off Every Wall
+100 Steady Back @10s Rest 3 UW Kick Off Every Wall
+50 Steady Back @10s Rest 3 UW Kick Off Every Wall
+
+3 Mins Rest
+
+100 Back @10s Rest
+75 Back @10s Rest
+50 Back @10s Rest
+25 Back All 10m UW Phase Minimum`;
+const pa = parseSet(aer);
+check("aerobic set: 2450 m, no kick, no warnings", pa.totals.distance === 2450 && pa.totals.byKind.kick === 0 && pa.warnings.length === 0, [pa.totals, pa.warnings]);
+check("aerobic set: about 44 min", pa.totals.estMinutes > 42 && pa.totals.estMinutes < 47, pa.totals.estMinutes);
+check("aerobic set: only the 400 is warm-up", pa.totals.byZone[1] === 400, pa.totals.byZone);
+check("wall kicks stay as a note", (() => { const i = expand(pa).find((e) => /UW Kick/.test(e.item.note))?.item; return i?.stroke === "back" && i.kind === "swim" && i.restSec === 10; })());
+const mins = (t: string): number => parseSet(t).totals.estMinutes;
+check("aerobic 200: 2:30 free, 2:45 back (plus 10 s)", near(mins("200 steady free @10s rest"), 2.7) && near(mins("200 steady back @10s rest"), 2.9), [mins("200 steady free @10s rest"), mins("200 steady back @10s rest")]);
+const rests: Array<[string, number]> = [["200 @10s rest", 10], ["200 @ 10 sec rest", 10], ["200 @10 rest", 10], ["200 @10s", 10], ["200 @10", 10], ["200 with 15 seconds rest", 15], ["200 free, 20s rest", 20], ["200 1 min rest", 60], ["200 1:30 rest", 90], ["200 1 min 30 rest", 90], ["200 free 10s RI", 10]];
+check("ways of writing rest", rests.every(([t, s]) => { const i = first(t); return i.restSec === s && i.intervalSec === null && dist(t) === 200; }), rests.filter(([t, s]) => first(t).restSec !== s || dist(t) !== 200).map(([t]) => [t, first(t)]));
+check("interval and rest together", (() => { const i = first("4x50 @1:30 rest 20"); const j = first("4x100 @1:30 20s rest"); return i.intervalSec === 90 && i.restSec === 20 && j.intervalSec === 90 && j.restSec === 20; })());
+check("a number after the rest is not the rest", ["200 @10s Rest 3 UW Kick Off Every Wall", "200 @10 rest 3 UW kicks", "200 @10s rest 15m UW each wall"].every((t) => first(t).restSec === 10) && first("4x50 @90s rest 20").restSec === 20 && first("4x50 @90s rest 20").intervalSec === 90);
+check("quick but real intervals stay", first("8x25 @20").intervalSec === 20 && first("8x50 @35").intervalSec === 35 && first("10x100 @1:10").intervalSec === 70);
+check("rest lines add time, not metres", ["3 mins rest", "3:00 rest", "rest 3 mins", "3.00 RestAfter Set", "180s rest"].every((r) => dist(`200\n${r}`) === 200 && near(mins(`200\n${r}`), 5.5)), ["3 mins rest", "3:00 rest", "rest 3 mins", "3.00 RestAfter Set", "180s rest"].map((r) => [dist(`200\n${r}`), mins(`200\n${r}`)]));
+const block = "200 free\n100 back";
+const ways = [`2 rounds\n${block}`, `2 rounds:\n${block}`, `2 rounds of\n${block}`, `2 x\n${block}`, `2 sets\n\n${block}`, `${block}\n2 rounds`, `${block}\nx2`, `${block}\n\n2 rounds of that`, `${block}\nrepeat x2`, "2 rounds: 200 free, 100 back", "2 rounds of 200 free, 100 back"];
+check("ways of writing rounds", ways.every((w) => dist(`${w}\n\n50 easy`) === 650 && parseSet(w).warnings.length === 0), ways.map((w) => dist(`${w}\n\n50 easy`)));
+check("rounds cover one block only", dist(`400\n\n2 rounds\n${block}\n\n3 mins rest\n\n3 rounds\n50\nCD 100`) === 1250, dist(`400\n\n2 rounds\n${block}\n\n3 mins rest\n\n3 rounds\n50\nCD 100`));
+check("rest inside rounds is repeated", near(mins("2 rounds\n200 free\n1 min rest"), 7), mins("2 rounds\n200 free\n1 min rest"));
 
 // ---- Robustness
 check("a line whose metres can't be read warns", (() => { const p = parseSet("Coach says 8 lots of 50\n400 free"); return p.warnings.length === 1 && p.totals.distance === 400; })());
@@ -121,7 +170,7 @@ check("whitespace-only input -> zero", dist("  \n\n \t ") === 0);
 check("custom label title-cased", parseSet("aerobic block:\n400 free").sections[0].label === "Aerobic Block");
 
 // ---- Round trip
-const cases = [EX1, EX2, EX3, EX4, "16x25 (odd fly, even free) @30", "5x100 @1:20 best avg", "2 x (3 x (2 x 50, 100), 200)", "Sprint set\n8x25 r:20\nCoach says smooth\n4x50 pull buoy @1:00 fast", "aerobic block:\n10x100 kick fins steady r:15"];
+const cases = [EX1, EX2, EX3, EX4, "16x25 (odd fly, even free) @30", "5x100 @1:20 best avg", "2 x (3 x (2 x 50, 100), 200)", "Sprint set\n8x25 r:20\nCoach says smooth\n4x50 pull buoy @1:00 fast", "aerobic block:\n10x100 kick fins steady r:15", aer, `WU 400\n\n2 rounds\n${block}\n1 min rest\n\n3 mins rest\n\n200 easy`];
 cases.forEach((c, i) => {
   const a = parseSet(c);
   const f = formatSet(a);

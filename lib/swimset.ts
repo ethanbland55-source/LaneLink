@@ -8,7 +8,11 @@
  * brackets do not split):
  *   segment  := [reps "x"] distance [stroke|kind|zone words] [@interval] [r:rest] [(note)]
  *             | reps "x" "(" segment, segment ... ")"           (nested repeat)
- *   header   := "2x" | "2 x" | "x2" | "3 rounds:"   -> repeats the INDENTED lines under it
+ *   header   := "2x" | "x2" | "3 rounds:" | "2 rounds of"  -> repeats the INDENTED lines under it; with
+ *               nothing indented, the lines under it up to a blank line, label or other header. Written
+ *               straight after a block ("... / 2 rounds" then a blank), or as "2 rounds of that" /
+ *               "repeat x2", it repeats the block above. "2 rounds: 200 free, 100 back" works on one line.
+ *   rest     := "3 mins rest" | "rest 2:00" | "2.00 rest after set"  -> time only, no metres
  *   label    := WU | Warm up | Pre set/Pre-main | Main [set] | Kick set | Pull set |
  *               Sprint set | CD | Cool down | Swim down | Recovery | "Anything:" (custom)
  *               A label may carry content on the same line ("WU: 400 free, 4x50 kick").
@@ -18,7 +22,11 @@
  * DECISIONS
  *  - Lines before any label go in a section called "Set".
  *  - Intervals: @1:30, @ 1.30, @1'30, on 1:30, 1:30 TO, @55 (=55 s). Rest: r:20, r20, rest 20,
- *    20s rest, :20 rest. Interval is tried first (it has explicit markers).
+ *    20s rest, :20 rest, @10s rest, 1 min rest. A number that runs straight into "rest" is rest,
+ *    even after an @. An @ too quick to swim (@10s on a 200) is rest as well.
+ *  - A label with its set on the same line ("WU 400 free") covers only its own block: after a blank
+ *    line the rest is not still warm-up.
+ *  - Underwater kicks off the wall are a detail of the swim, not a kick set.
  *  - Stroke: any two different strokes in a segment (back/breast, "odd fly, even free") => "mixed".
  *    Kind precedence: drill > kick > pull > swim ("drill/swim" counts wholly as drill).
  *    "pull buoy" or paddles+buoy => pull.
@@ -27,9 +35,10 @@
  *    No keyword => the section default and zoneInferred=true. Zone words are consumed from the
  *    note; "desc ...", "best avg" and "hold" stay in the note because they carry detail.
  *  - Time: interval x reps when an interval is given (rest is then already inside it, so it is
- *    NOT added again); otherwise distance at zone pace (s/100m: Z1 95, Z2 85, Z3 78, Z4 72,
- *    Z5 66; kick x1.35, drill x1.15, pull x0.98; fly/breast x1.12, back x1.05, im x1.08)
- *    plus explicit rest x reps.
+ *    NOT added again); otherwise distance at zone pace (s/100m: Z1 85, Z2 75, Z3 70, Z4 65,
+ *    Z5 60; kick x1.35, drill x1.15, pull x0.98; fly/breast x1.12, back x1.1, im x1.08)
+ *    plus explicit rest x reps. Anchored on an aerobic 200: about 2:30 free, 2:45 back.
+ *    Rest lines between sets are added on top.
  *  - LOAD = sum(metres x zoneWeight) / 100, weights Z1 1, Z2 2, Z3 3, Z4 5, Z5 8. Rationale:
  *    intensity-weighted volume in the spirit of Mujika's swim-training load and Wallace's
  *    session-RPE method — the weights rise faster than linear because physiological cost
@@ -58,6 +67,7 @@ export type SetItem = {
 export type SetNode =
   | { type: "item"; item: SetItem }
   | { type: "repeat"; times: number; children: SetNode[]; raw: string }
+  | { type: "rest"; sec: number; text: string }
   | { type: "note"; text: string };
 export type Section = { label: string; nodes: SetNode[] };
 export type Totals = {
@@ -95,9 +105,9 @@ const ZONE_RES: Array<[Zone, RegExp]> = [
 const ZONE_CONSUME =
   /\b(sprint|max|all[- ]?out|race[- ]?pace|race|fast|broken|threshold|t[- ]?pace|hard|strong|steady|aerobic|moderate|a2|mod|easy|ez|recovery|loose)\b/gi;
 const ZONE_WORD: Record<Zone, string> = { 1: "easy", 2: "steady", 3: "threshold", 4: "race pace", 5: "sprint" };
-const PACE_PER_100: Record<Zone, number> = { 1: 95, 2: 85, 3: 78, 4: 72, 5: 66 };
+const PACE_PER_100: Record<Zone, number> = { 1: 85, 2: 75, 3: 70, 4: 65, 5: 60 };
 const KIND_MULT: Record<Kind, number> = { swim: 1, kick: 1.35, drill: 1.15, pull: 0.98 };
-const STROKE_MULT: Record<Stroke, number> = { free: 1, back: 1.05, breast: 1.12, fly: 1.12, im: 1.08, choice: 1, mixed: 1 };
+const STROKE_MULT: Record<Stroke, number> = { free: 1, back: 1.1, breast: 1.12, fly: 1.12, im: 1.08, choice: 1, mixed: 1 };
 const ZONE_WEIGHT: Record<Zone, number> = { 1: 1, 2: 2, 3: 3, 4: 5, 5: 8 };
 const SECTION_ZONE: Record<string, Zone> = {
   "Warm-up": 1, "Cool-down": 1, Recovery: 1, "Kick set": 2, "Pull set": 2,
@@ -106,12 +116,13 @@ const SECTION_ZONE: Record<string, Zone> = {
 
 // ---------------------------------------------------------------- small helpers
 
-type Line = { indent: number; text: string };
+/** `gap`: a blank line came before it. */
+type Line = { indent: number; text: string; gap?: boolean };
 type Ctx = { warnings: string[]; defZone: Zone };
 
 const TIME = String.raw`(\d+)(?:[:.'’](\d{2}))?`;
 const INTERVAL_RES = [
-  new RegExp(String.raw`(?:@|\bon\b)\s*${TIME}(?![\d:])`, "i"),
+  new RegExp(String.raw`(?:@|\bon\b)\s*${TIME}(?![\d:])(?:\s*(?:s|secs?|seconds?)\b)?`, "i"),
 ];
 const INTERVAL_TO_RE = new RegExp(String.raw`${TIME}\s*TO\b`, "i");
 const REST_RES = [
@@ -119,9 +130,23 @@ const REST_RES = [
   new RegExp(String.raw`\brest\s*[:=]?\s*${TIME}(?![\d:])(?:\s*s\b)?`, "i"),
   new RegExp(String.raw`:?${TIME}\s*s?\s*rest\b`, "i"),
 ];
+/** A length of time: 10, 10s, 10 secs, 1:30, 1.30, 3 mins, 1 min 30. */
+const DUR = String.raw`(\d+)(?:[:.'’](\d{2}))?(?![\d:])\s*(?:(m|mins?|minutes?)(?:\s*(\d{1,2})(?!\d)\s*(?:s|secs?|seconds?)?)?|s|secs?|seconds?)?`;
+const REST_WORD = String.raw`(?:rest(?![a-z])|rest(?=after)|r\.?i\b\.?)`;
+/** "@10s rest", "with 1 min rest": but in "@1:30 rest 20" the rest is the 20, and in "@10s rest 3 UW kicks" it isn't the 3. */
+const DUR_REST_RE = new RegExp(String.raw`(?:@|\bon\b|\bwith\b|\bw/|\+)?\s*(?<![\d:.]):?${DUR}\s*(?:(?<=[a-z]\s*)${REST_WORD}(?!\s*[:=]?\s*\d+(?:[:.]\d{2})?\s*(?:s|secs?|seconds?|mins?)?\s*(?:$|[;,(]))|${REST_WORD}(?!\s*[:=]?\s*\d(?:\d|[:.]\d)))`, "i");
+const REST_LINE_RES = [
+  new RegExp(String.raw`^[@+(]?\s*:?${DUR}\s*(?:(?:easy|full|complete)\s+)?${REST_WORD}`, "i"),
+  new RegExp(String.raw`^rest\s*(?:for|of|[:=\-–])?\s*${DUR}(?!\s*x)\b`, "i"),
+];
+/** Seconds per metre nobody swims: an @ this short is rest. */
+const TOO_QUICK = 0.5;
 const LABEL_RE =
   /^(wu|warm[\s-]*up|pre[\s-]*(?:main|set)|main(?:\s*set)?|kick\s*set|pull\s*set|sprint\s*set|cd|cool[\s-]*down|swim[\s-]*down|recovery)\b\s*[:\-–]?\s*(.*)$/i;
-const HEADER_RE = /^(?:(\d+)\s*x|x\s*(\d+)|(\d+)\s*(?:rounds?|sets?|times))\s*:?\s*$/i;
+const ABOVE = String.raw`(?:(?:of\s+)?(?:that|this|the\s+above|above))`;
+const HEADER_RE = new RegExp(String.raw`^(repeat\s*)?(?:(\d+)\s*x?\s*(?:rounds?|sets?|times|through)|(\d+)\s*x|x\s*(\d+)(?:\s*(?:rounds?|sets?|times))?)\s*(${ABOVE})?(?:\s*of)?\s*[:\-–]?\s*$`, "i");
+/** "2 rounds: 200 free, 100 back" on one line. */
+const INLINE_ROUNDS_RE = /^(\d+)\s*x?\s*(?:rounds?|sets?)\s*(?:of\b)?\s*[:\-–]?\s*(\(?\d.*)$/i;
 
 function zeroByStroke(): Record<Stroke, number> {
   return { free: 0, back: 0, breast: 0, fly: 0, im: 0, choice: 0, mixed: 0 };
@@ -137,6 +162,9 @@ function emptyTotals(): Totals {
 }
 const round1 = (n: number): number => Math.round(n * 10) / 10;
 const secs = (a: string, b: string | undefined): number => (b === undefined ? Number(a) : Number(a) * 60 + Number(b));
+/** Seconds from a DUR match starting at group `i`. */
+const durSecs = (m: RegExpExecArray, i = 1): number =>
+  m[i + 1] !== undefined ? secs(m[i], m[i + 1]) : m[i + 2] ? Number(m[i]) * 60 + Number(m[i + 3] ?? 0) : Number(m[i]);
 const pad2 = (n: number): string => (n < 10 ? `0${n}` : String(n));
 const fmtTime = (s: number): string => `${Math.floor(s / 60)}:${pad2(s % 60)}`;
 const titleCase = (s: string): string => s.toLowerCase().replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase());
@@ -215,8 +243,14 @@ function parseItem(seg: string, ctx: Ctx): SetItem | null {
   });
   t = t.replace(/\s[—–]\s|—/g, " ").replace(/["”“]/g, " ");
 
-  // interval first (explicit markers), then rest, then "1:30 TO"
+  // "@10s rest" first, then interval (explicit markers), then other rest, then "1:30 TO"
   let intervalSec: number | null = null;
+  let restSec: number | null = null;
+  const dr = take(t, DUR_REST_RE);
+  if (dr.m) {
+    restSec = durSecs(dr.m);
+    t = dr.s;
+  }
   for (const re of INTERVAL_RES) {
     const r = take(t, re);
     if (r.m) {
@@ -225,8 +259,8 @@ function parseItem(seg: string, ctx: Ctx): SetItem | null {
       break;
     }
   }
-  let restSec: number | null = null;
   for (const re of REST_RES) {
+    if (restSec !== null) break;
     const r = take(t, re);
     if (r.m) {
       restSec = secs(r.m[1], r.m[2]);
@@ -240,6 +274,12 @@ function parseItem(seg: string, ctx: Ctx): SetItem | null {
       intervalSec = secs(r.m[1], r.m[2]);
       t = r.s;
     }
+  }
+
+  if (intervalSec !== null && intervalSec <= dist * TOO_QUICK) {
+    restSec ??= intervalSec;
+    intervalSec = null;
+    t = t.replace(/^(\s*)s(?:ecs?)?\b/i, "$1");
   }
 
   const kz = zoneOf(`${t} ${parens.join(" ")}`);
@@ -258,6 +298,7 @@ function parseItem(seg: string, ctx: Ctx): SetItem | null {
     return " ";
   });
   // "25 Fly / 25 Back", "Every 4th 25 Backstroke": how the distance is made up. Keep the wording.
+  const UW_RE = /\b(?:\d\s*)?(?:(?:uw|underwater|dolphin)\s+)?kicks?\s+off\b|\b\d\s*(?:uw|underwater|dolphin)\s+kicks?\b/gi;
   const madeOf = /\b\d{2,3}\s*m?\s+(?:free\w*|fc|fly|butterfly|back\w*|bk|breast\w*|br|im|kick|fast|easy)\b/i.test(t) ? t.replace(/\s+/g, " ").trim() : null;
   t = t.replace(ZONE_CONSUME, " ");
 
@@ -273,8 +314,10 @@ function parseItem(seg: string, ctx: Ctx): SetItem | null {
     else if (lc === "swim" || /^[\W_]+$/.test(tok)) return;
     else if (keep) leftover.push(tok);
   };
-  for (const tok of t.split(/[\s/,;]+/).filter(Boolean)) classify(tok, true);
-  for (const tok of parens.join(" ").split(/[\s/,;]+/).filter(Boolean)) classify(tok, false);
+  const uw = UW_RE.test(t);
+  for (const tok of t.replace(UW_RE, " ").split(/[\s/,;]+/).filter(Boolean)) classify(tok, !uw);
+  if (uw) for (const tok of t.split(/[\s/,;]+/).filter(Boolean)) if (!STROKE_WORDS[tok.toLowerCase()] && !/^[\W_]+$/.test(tok)) leftover.push(tok);
+  for (const tok of parens.join(" ").replace(UW_RE, " ").split(/[\s/,;]+/).filter(Boolean)) classify(tok, false);
 
   const stroke: Stroke = strokes.size === 0 ? "free" : strokes.size === 1 ? [...strokes][0] : "mixed";
   const kind: Kind = kinds.has("drill") ? "drill" : kinds.has("kick") ? "kick" : kinds.has("pull") || equipment.includes("pull buoy") ? "pull" : "swim";
@@ -301,6 +344,10 @@ function matchRepeat(s: string): { times: number; inner: string } | null {
 function parseSegment(seg: string, ctx: Ctx): SetNode[] {
   const s = seg.trim();
   if (!s) return [];
+  for (const re of REST_LINE_RES) {
+    const m = re.exec(s);
+    if (m) return [{ type: "rest", sec: durSecs(m), text: s }];
+  }
   const rep = matchRepeat(s);
   if (rep && rep.times >= 1 && rep.times <= 500) {
     const children = splitTop(rep.inner).flatMap((x) => parseSegment(x, ctx));
@@ -338,22 +385,64 @@ function matchLabel(t: string): { label: string; rest: string } | null {
 
 function prepLines(text: string): Line[] {
   const out: Line[] = [];
+  let gap = false;
   for (const rawLine of text.replace(/\r/g, "").split("\n")) {
     const withSpaces = rawLine.replace(/\u00a0/g, " ").replace(/\t/g, "    ");
     const indent = withSpaces.length - withSpaces.trimStart().length;
     let t = withSpaces.trim().replace(/\*\*|__|`/g, "").replace(/^#+\s*/, "");
     t = t.replace(/^[-•*–]\s*/, "").trim();
     t = t.replace(/[×✕✖]/g, "x").replace(/(?<=\d)\s*\*\s*(?=\d)/g, "x").replace(/’/g, "'");
-    if (t) out.push({ indent, text: t });
+    if (t) out.push({ indent, text: t, gap });
+    gap = !t;
   }
   return out;
 }
 
+/** Rounds written without indenting: work out which lines they cover and indent those. */
+function groupRounds(src: Line[]): Line[] {
+  const lines = src.map((l) => ({ ...l }));
+  const stops = (l: Line): boolean => HEADER_RE.test(l.text) || matchLabel(l.text) !== null || /^(round\b|total\b)/i.test(l.text);
+  for (let i = 0; i < lines.length; i++) {
+    const h = HEADER_RE.exec(lines[i].text);
+    if (!h) continue;
+    const { indent, gap } = lines[i];
+    const next = lines[i + 1];
+    if (next && next.indent > indent) continue;
+    let a = i;
+    while (a > 0 && !(lines[a].gap && a < i) && lines[a - 1].indent >= indent && !stops(lines[a - 1])) {
+      if (lines[a].gap && !(h[1] || h[5])) break;
+      a--;
+    }
+    if (a < i && (h[1] || h[5] || (!gap && (!next || next.gap)))) {
+      const [head] = lines.splice(i, 1);
+      head.gap = lines[a].gap;
+      lines[a].gap = false;
+      for (let k = a; k < i; k++) lines[k].indent += 4;
+      lines.splice(a, 0, head);
+      continue;
+    }
+    let j = i + 1;
+    while (j < lines.length && !(lines[j].gap && j > i + 1) && lines[j].indent >= indent && !stops(lines[j])) lines[j++].indent += 4;
+  }
+  return lines;
+}
+
+/** "4 x 50 free, 20s rest": under a minute after a comma is the rest between reps. */
+function shortRest(seg: string): boolean {
+  const m = REST_LINE_RES[0].exec(seg);
+  return !!m && durSecs(m) < 60;
+}
+
 function parseLines(lines: Line[], ctx: Ctx, emit: (n: SetNode) => void, onLabel?: (label: string) => void): void {
   let i = 0;
+  let inline = false; // under a warm-up or swim-down whose set was on the label's own line
   while (i < lines.length) {
     const ln = lines[i];
     const t = ln.text;
+    if (inline && ln.gap && onLabel && !matchLabel(t)) {
+      onLabel("Set");
+      inline = false;
+    }
     if (/^[-=_~.\s]*$/.test(t) || /^total\b/i.test(t)) {
       i++;
       continue;
@@ -361,29 +450,36 @@ function parseLines(lines: Line[], ctx: Ctx, emit: (n: SetNode) => void, onLabel
     const lab = onLabel ? matchLabel(t) : null;
     if (lab && onLabel) {
       onLabel(lab.label);
+      inline = !!lab.rest && SECTION_ZONE[lab.label] === 1;
       if (lab.rest) lines[i] = { indent: ln.indent, text: lab.rest };
       else i++;
       continue;
     }
     const h = HEADER_RE.exec(t);
     if (h) {
-      const times = Number(h[1] ?? h[2] ?? h[3]);
+      const times = Number(h[2] ?? h[3] ?? h[4]);
       let j = i + 1;
       while (j < lines.length && lines[j].indent > ln.indent) j++;
       const kids = lines.slice(i + 1, j);
       const children: SetNode[] = [];
       parseLines(kids, ctx, (n) => children.push(n));
       if (kids.length === 0 || times < 1 || times > 500) {
-        ctx.warnings.push(`Repeat header "${t}" has nothing indented under it — kept as a note`);
+        ctx.warnings.push(`Repeat header "${t}" has nothing under it — kept as a note`);
         emit({ type: "note", text: t });
       } else emit({ type: "repeat", times, children, raw: t });
       i = j;
       continue;
     }
+    const ir = INLINE_ROUNDS_RE.exec(t);
+    if (ir && Number(ir[1]) >= 1 && Number(ir[1]) <= 500) {
+      emit({ type: "repeat", times: Number(ir[1]), children: splitTop(ir[2]).flatMap((x) => parseSegment(x, ctx)), raw: t });
+      i++;
+      continue;
+    }
     // "200 Freestyle, good technique @3:40": a comma before plain words is still the same swim.
     const segs: string[] = [];
     for (const seg of splitTop(t)) {
-      if (segs.length && /^\d/.test(segs[segs.length - 1]) && !/^[\d(x]/i.test(seg)) segs[segs.length - 1] += `; ${seg}`;
+      if (segs.length && /^\d/.test(segs[segs.length - 1]) && (!/^[\d(x]/i.test(seg) || shortRest(seg))) segs[segs.length - 1] += `; ${seg}`;
       else segs.push(seg);
     }
     for (const seg of segs) for (const n of parseSegment(seg, ctx)) emit(n);
@@ -403,7 +499,7 @@ export function parseSet(text: string): ParsedSet {
   let cur: Section | null = null;
   try {
     parseLines(
-      prepLines(typeof text === "string" ? text : ""),
+      groupRounds(prepLines(typeof text === "string" ? text : "")),
       ctx,
       (n) => {
         if (!cur) cur = start("Set");
@@ -428,6 +524,13 @@ function walk(nodes: SetNode[], mult: number, section: string, out: Array<{ sect
     if (n.type === "item") out.push({ section, reps: mult * n.item.reps, item: n.item });
     else if (n.type === "repeat") walk(n.children, mult * n.times, section, out);
   }
+}
+
+/** Seconds of rest written on their own lines, rounds included. */
+function restBetween(nodes: SetNode[]): number {
+  let s = 0;
+  for (const n of nodes) s += n.type === "rest" ? n.sec : n.type === "repeat" ? n.times * restBetween(n.children) : 0;
+  return s;
 }
 
 export function expand(p: ParsedSet): Array<{ section: string; reps: number; item: SetItem }> {
@@ -456,6 +559,7 @@ function computeTotals(p: ParsedSet): Totals {
     load += (m * ZONE_WEIGHT[item.zone]) / 100;
     sec += leafSeconds(reps, item);
   }
+  for (const s of p.sections) sec += restBetween(s.nodes);
   t.estMinutes = round1(sec / 60);
   t.load = round1(load);
   return t;
@@ -479,6 +583,7 @@ function fmtItem(it: SetItem): string {
 function fmtNode(n: SetNode): string {
   if (n.type === "item") return fmtItem(n.item);
   if (n.type === "note") return n.text;
+  if (n.type === "rest") return `${fmtTime(n.sec)} rest`;
   return `${n.times} × (${n.children.map(fmtNode).join(", ")})`;
 }
 

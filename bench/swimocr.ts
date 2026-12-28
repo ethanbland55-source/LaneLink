@@ -61,7 +61,7 @@ eq("glued time", tidySet("1 x 200 Freestyle, Good technique; Every 4th 25 Backst
   const p = parseSet("1 x 200 Freestyle, Good technique @3:40\n8 x 50M IM 25 Fly/25 Back Strong @1:05\nRound Two 950\n2:00 Rest After Set");
   eq("remarks add no metres", p.totals.distance, 600);
   eq("no false warnings", p.warnings.length, 0);
-  eq("comma keeps interval", p.totals.estMinutes, 12.3);
+  eq("comma keeps interval", p.totals.estMinutes, 14.3); // 3:40 + 8 x 1:05 + the 2:00 rest
   eq("breakdown kept, re-parses the same", JSON.stringify(parseSet(formatSet(p)).totals), JSON.stringify(p.totals));
 }
 console.log(`${n - fails}/${n} passed`);

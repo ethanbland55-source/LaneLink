@@ -244,6 +244,7 @@ function Totals({ p }: { p: ParsedSet }) {
 
 function NodeView({ n, depth = 0 }: { n: SetNode; depth?: number }) {
   if (n.type === "note") return <div className="py-1 text-[0.8rem] italic text-[var(--color-mut)]">{n.text}</div>;
+  if (n.type === "rest") return <div className="num py-1.5 text-[0.8rem] font-bold text-[var(--color-mut)]">{mmss(n.sec)} rest</div>;
   if (n.type === "repeat")
     return (
       <div className="my-1.5 rounded-xl border border-white/10 bg-white/[.02] p-2 pl-3" style={{ marginLeft: depth * 6 }}>
@@ -269,6 +270,7 @@ function NodeView({ n, depth = 0 }: { n: SetNode; depth?: number }) {
         {it.equipment.length > 0 && <span className="ml-1 font-semibold text-[var(--color-dim)]">· {it.equipment.join(", ")}</span>}
       </span>
       {it.intervalSec != null && <span className="num shrink-0 text-[0.8rem] font-bold text-[var(--color-mut)]">@{mmss(it.intervalSec)}</span>}
+      {it.intervalSec == null && it.restSec != null && <span className="num shrink-0 text-[0.8rem] font-bold text-[var(--color-mut)]">{it.restSec < 60 ? `${it.restSec}s` : mmss(it.restSec)} rest</span>}
     </div>
   );
 }
@@ -328,7 +330,7 @@ function SetCard({ s, i, onEdit }: { s: SwimRow; i: number; onEdit: () => void }
   );
 }
 
-const QUICK = ["WU ", "Main ", "CD ", " x ", " @", "free", "kick", "pull", "drill", "easy", "threshold", "sprint"];
+const QUICK = ["WU ", "Main ", "CD ", "2 rounds\n", " x ", " @", " 10s rest", "free", "kick", "pull", "drill", "easy", "threshold", "sprint"];
 
 function Editor({ init, onSaved }: { init: Partial<SwimRow>; onSaved: () => void }) {
   const [raw, setRaw] = useState(init.raw ?? "");

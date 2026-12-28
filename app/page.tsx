@@ -476,7 +476,7 @@ function SessionRow({ type, at, t, i }: { type: "swim" | "gym"; at: string | nul
           {(() => {
             const sub = swim
               ? logged && "distance" in logged
-                ? `${(logged.distance / 1000).toFixed(1)} km`
+                ? `${(logged.distance / 1000).toFixed(1)} km · ${logged.estMin} min`
                 : "Add set"
               : t.gym.mode === "off"
                 ? "Off — meet week"
