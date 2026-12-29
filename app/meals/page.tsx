@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Hero, MacroChips, Segmented, Spinner } from "../ui/bits";
 import { Sheet } from "../ui/sheet";
 import { IconPlus, IconTrash } from "../ui/icons";
@@ -24,8 +24,17 @@ export default function Meals() {
   const [editFood, setEditFood] = useState<Partial<Food> | null>(null);
   const [err, setErr] = useState("");
 
+  // The food just made while building a meal goes straight into that meal.
+  const [made, setMade] = useState<number | null>(null);
+
   useEffect(() => {
     fetch("/api/library").then((r) => r.json()).then(setLib);
+    // Sent here to add something: open it.
+    const want = new URLSearchParams(location.search).get("new");
+    if (!want) return;
+    history.replaceState(null, "", "/meals");
+    if (want === "food") (setTab("foods"), setEditFood({ name: "" }));
+    else setEditMeal({ name: "", slots: (ALL_SLOTS as string[]).includes(want) ? [want as Slot] : [], items: [], favourite: false });
   }, []);
 
   async function save(body: any) {
@@ -33,6 +42,7 @@ export default function Meals() {
     const r = await fetch("/api/library", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json();
     if (!r.ok) return setErr(j.error || "Couldn't save."), false;
+    if (body.type === "food" && !body.id && editMeal) setMade((j as Lib).foods.reduce((a, f) => Math.max(a, f.id), 0));
     setLib(j);
     return true;
   }
@@ -93,9 +103,10 @@ export default function Meals() {
               <div className="mt-1 text-[0.8rem] text-[var(--color-mut)]">
                 {r.items.map((it) => foodById.get(it.foodId)?.name ?? "?").join(" · ")}
               </div>
+              <Problem text={mealProblem(r, foodById)} />
             </button>
           ))}
-          {!lib.recipes.length && <Empty text="No meals yet. Add foods first, then build a meal from them." />}
+          {!lib.recipes.length && <Empty text={lib.foods.length ? "No meals yet. Tap + to make one from your foods." : "No meals yet. Add some foods first, then build a meal from them."} />}
         </div>
       ) : tab === "supps" ? (
         <div className="panel divide-y divide-white/5 px-4">
@@ -124,27 +135,29 @@ export default function Meals() {
                 <div className="text-[0.72rem] text-[var(--color-dim)]">
                   per 100 g{f.unit_grams ? ` · 1 ${f.unit_name ?? "unit"} = ${f.unit_grams} g` : ""}
                 </div>
+                <Problem text={empty(f) ? "No calories set — tap to add them" : ""} />
               </div>
               <MacroChips m={{ kcal: f.kcal_100, protein: f.protein_100, carbs: f.carbs_100, fat: f.fat_100 }} compact />
             </button>
           ))}
-          {!lib.foods.length && <Empty text="No foods yet." />}
+          {!lib.foods.length && <Empty text="No foods yet. Tap + and copy one off the packet." />}
         </div>
       )}
 
-      <Sheet open={!!editMeal} onClose={() => setEditMeal(null)} title={editMeal?.id ? "Edit meal" : "New meal"}>
+      <Sheet open={!!editMeal} onClose={() => (setErr(""), setEditMeal(null))} title={editMeal?.id ? "Edit meal" : "New meal"}>
         {editMeal && (
           <MealForm
             meal={editMeal}
             foods={lib.foods}
+            made={made}
             err={err}
             onSave={async (m) => (await save({ type: "recipe", ...m })) && setEditMeal(null)}
             onDelete={editMeal.id ? async () => (await remove("recipe", editMeal.id!)) && setEditMeal(null) : undefined}
-            onNewFood={() => setEditFood({ name: "" })}
+            onNewFood={(name) => (setErr(""), setEditFood({ name }))}
           />
         )}
       </Sheet>
-      <Sheet open={!!editSupp} onClose={() => setEditSupp(null)} title={editSupp?.id ? "Edit supplement" : "New supplement"}>
+      <Sheet open={!!editSupp} onClose={() => (setErr(""), setEditSupp(null))} title={editSupp?.id ? "Edit supplement" : "New supplement"}>
         {editSupp && (
           <SuppForm
             supp={editSupp}
@@ -154,7 +167,7 @@ export default function Meals() {
           />
         )}
       </Sheet>
-      <Sheet open={!!editFood} onClose={() => setEditFood(null)} title={editFood?.id ? "Edit food" : "New food"}>
+      <Sheet open={!!editFood} onClose={() => (setErr(""), setEditFood(null))} title={editFood?.id ? "Edit food" : "New food"}>
         {editFood && (
           <FoodForm
             food={editFood}
@@ -168,6 +181,18 @@ export default function Meals() {
   );
 }
 
+/** Water has none either, but a food with nothing at all is usually one that was never filled in. */
+const empty = (f: Food) => !f.kcal_100 && !f.protein_100 && !f.carbs_100 && !f.fat_100;
+function mealProblem(r: Recipe, foods: Map<number, Food>): string {
+  if (!r.items.length) return "Nothing in it yet";
+  const none = r.items.map((i) => foods.get(i.foodId)).find((f) => f && empty(f));
+  if (none) return `${none.name} has no calories set`;
+  return r.slots.length ? "" : "No time picked, so it's only used if you choose it";
+}
+function Problem({ text }: { text: string }) {
+  return text ? <div className="mt-1 text-[0.75rem] font-bold text-[var(--color-warn)]">{text}</div> : null;
+}
+
 function Empty({ text }: { text: string }) {
   return <p className="py-6 text-center text-sm text-[var(--color-mut)]">{text}</p>;
 }
@@ -175,6 +200,7 @@ function Empty({ text }: { text: string }) {
 function MealForm({
   meal,
   foods,
+  made,
   err,
   onSave,
   onDelete,
@@ -182,10 +208,11 @@ function MealForm({
 }: {
   meal: Partial<Recipe>;
   foods: Food[];
+  made: number | null;
   err: string;
   onSave: (m: Partial<Recipe>) => void;
   onDelete?: () => void;
-  onNewFood: () => void;
+  onNewFood: (name: string) => void;
 }) {
   const [name, setName] = useState(meal.name ?? "");
   const [slots, setSlots] = useState<Slot[]>(meal.slots ?? []);
@@ -194,6 +221,13 @@ function MealForm({
   const [q, setQ] = useState("");
   const [limits, setLimits] = useState<number | null>(null);
   const byId = new Map(foods.map((f) => [f.id, f]));
+  const first = useRef(made);
+  useEffect(() => {
+    if (made == null || made === first.current) return;
+    first.current = made;
+    setItems((x) => (x.some((i) => i.foodId === made) ? x : [...x, { foodId: made }]));
+    setQ("");
+  }, [made]);
   const matches = useMemo(
     () => foods.filter((f) => !items.some((i) => i.foodId === f.id) && f.name.toLowerCase().includes(q.toLowerCase())).slice(0, 8),
     [foods, items, q]
@@ -238,8 +272,8 @@ function MealForm({
                           inputMode="numeric"
                           value={(it as any)[k] ?? ""}
                           onChange={(e) => {
-                            const v = e.target.value.replace(/[^\d.]/g, "");
-                            setItems((x) => x.map((y, j) => (j === i ? { ...y, [k]: v ? Number(v) : null } : y)));
+                            const v = typed(e.target.value);
+                            setItems((x) => x.map((y, j) => (j === i ? ({ ...y, [k]: v || null } as RecipeItem) : y)));
                           }}
                         />
                       </label>
@@ -251,7 +285,12 @@ function MealForm({
             );
           })}
         </div>
-        <input className="field mt-2" placeholder="Add a food…" value={q} onChange={(e) => setQ(e.target.value)} />
+        {foods.length > 0 && <input className="field mt-2" placeholder="Add a food…" value={q} onChange={(e) => setQ(e.target.value)} />}
+        {!foods.length && (
+          <button className="btn mt-2 w-full" onClick={() => onNewFood("")}>
+            <IconPlus size={18} /> Add your first food
+          </button>
+        )}
         {q && (
           <div className="mt-2 flex flex-wrap gap-2">
             {matches.map((f) => (
@@ -266,7 +305,7 @@ function MealForm({
                 + {f.name}
               </button>
             ))}
-            <button className="chip" onClick={onNewFood}>
+            <button className="chip" onClick={() => onNewFood(q)}>
               New food…
             </button>
           </div>
@@ -291,11 +330,16 @@ function MealForm({
   );
 }
 
+/** Kept as typed until it's saved, so the point in 1.5 survives. */
+const typed = (v: string) => v.replace(",", ".").replace(/[^\d.]/g, "");
+
 function FoodForm({ food, err, onSave, onDelete }: { food: Partial<Food>; err: string; onSave: (f: Partial<Food>) => void; onDelete?: () => void }) {
   const [f, setF] = useState<Partial<Food>>(food);
   const set = (k: keyof Food) => (e: React.ChangeEvent<HTMLInputElement>) =>
-    setF((x) => ({ ...x, [k]: k === "name" || k === "unit_name" ? e.target.value : e.target.value === "" ? null : Number(e.target.value.replace(/[^\d.]/g, "")) }));
+    setF((x) => ({ ...x, [k]: k === "name" || k === "unit_name" ? e.target.value : typed(e.target.value) || null }) as Partial<Food>);
   const kcalCalc = Math.round((Number(f.protein_100) || 0) * 4 + (Number(f.carbs_100) || 0) * 4 + (Number(f.fat_100) || 0) * 9);
+  const kcal = Number(f.kcal_100) || 0;
+  const odd = kcal > 20 && kcalCalc > 20 && (kcal > kcalCalc * 1.6 || kcal < kcalCalc * 0.6);
   return (
     <div className="space-y-4">
       <input className="field" placeholder="Food name" value={f.name ?? ""} onChange={set("name")} />
@@ -317,6 +361,7 @@ function FoodForm({ food, err, onSave, onDelete }: { food: Partial<Food>; err: s
           ))}
         </div>
       </div>
+      {odd && <p className="text-[0.8rem] font-semibold text-[var(--color-warn)]">Those don't add up — the macros come to about {kcalCalc} kcal. Check it's kcal, not kJ.</p>}
       <div>
         <div className="eyebrow mb-2">Comes in units? (optional)</div>
         <div className="grid grid-cols-2 gap-2">
@@ -345,7 +390,7 @@ const TIMINGS = Object.keys(TIMING_LABEL) as SuppTiming[];
 function SuppForm({ supp, err, onSave, onDelete }: { supp: Partial<Supp>; err: string; onSave: (s: Partial<Supp>) => void; onDelete?: () => void }) {
   const [f, setF] = useState<Partial<Supp>>(supp);
   const [macros, setMacros] = useState(!!(supp.kcal || supp.protein || supp.carbs || supp.fat));
-  const num = (k: keyof Supp) => (e: React.ChangeEvent<HTMLInputElement>) => setF((x) => ({ ...x, [k]: e.target.value === "" ? 0 : Number(e.target.value.replace(/[^\d.]/g, "")) }));
+  const num = (k: keyof Supp) => (e: React.ChangeEvent<HTMLInputElement>) => setF((x) => ({ ...x, [k]: typed(e.target.value) || 0 }) as Partial<Supp>);
   return (
     <div className="space-y-4">
       {!supp.id && (

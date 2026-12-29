@@ -2,9 +2,11 @@ import { NextResponse } from "next/server";
 import { ensureSchema, sql } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { countTraining, defaultAnchor, iso, readGymHistory, readMeets, readOverrides, readProfile, todayKey } from "@/lib/lane";
-import { gymDay, recoveryNote, sessionGapHours, sessionKind, suggestLoad, SEED_PROGRAMME, type LoadEntry, type SessionId } from "@/lib/gymplan";
+import { gymDay, recoveryNote, sessionGapHours, sessionKind, suggestLoad, SEED_PROGRAMME, type GymWeek, type LoadEntry, type Prescription, type SessionId } from "@/lib/gymplan";
 
 import { SESSION_NAME } from "@/lib/gymnames";
+import { customDay, suggestCustom, type CustomCtx } from "@/lib/gymcustom";
+import { isOwner } from "@/lib/owner";
 
 export const dynamic = "force-dynamic";
 
@@ -27,13 +29,18 @@ async function readSets(userId: number, workoutIds: number[]): Promise<SetRow[]>
   }));
 }
 
-async function state(userId: number, pick?: SessionId) {
+async function state(userId: number, pickRaw?: string) {
   const today = todayKey();
   const [p, meets, overrides, history] = await Promise.all([readProfile(userId), readMeets(userId), readOverrides(userId), readGymHistory(userId)]);
   const active = history.find((h) => !h.endedAt) ?? null;
   const completed = history.filter((h) => h.endedAt).map((h) => ({ day: h.day, session: h.session, completed: true }));
   const ctx = { meets, overrides, waveAnchor: defaultAnchor(p, today), history: completed };
-  const plan = gymDay(today, ctx, (active?.session as SessionId) ?? pick);
+  const own = isOwner(userId);
+  const pick = own && !(["S1", "S2", "S3"] as (string | undefined)[]).includes(pickRaw) ? undefined : pickRaw;
+  const mine: CustomCtx | null = own ? null : { plan: p.gymPlan ?? { sessions: [] }, taper: p.gymTaper, meets, overrides, history: completed };
+  const theirDay = mine && customDay(today, mine, active?.session ?? pick);
+  const plan = theirDay ?? gymDay(today, ctx, (active?.session as SessionId) ?? pick);
+  const theirs = mine?.plan.sessions.find((x) => x.id === plan.session);
 
   const sets = await readSets(userId, history.map((h) => h.id));
   const modeOf = new Map(history.map((h) => [h.id, h.mode]));
@@ -58,11 +65,13 @@ async function state(userId: number, pick?: SessionId) {
         const atTop = w.sets.filter((s) => (s.weightKg ?? 0) === top);
         return { day: w.day, weightKg: top, reps: Math.min(...atTop.map((s) => s.reps)), sets: w.sets.length, taper: modeOf.get(w.workoutId) === "taper" };
       });
+    const ex = theirs?.exercises.find((e) => e.id === rx.exerciseId);
     const meta = SEED_PROGRAMME.find((e) => e.id === rx.exerciseId);
     return {
       ...rx,
-      loaded: meta?.loaded ?? true,
-      suggest: suggestLoad(loadHist, rx, plan.week),
+      loaded: ex ? !ex.bodyweight : meta?.loaded ?? true,
+      step: ex ? ex.stepKg || 2.5 : undefined,
+      suggest: ex && mine && theirs && theirDay ? suggestCustom(loadHist, ex, theirDay.prescription.find((r) => r.exerciseId === ex.id)!, theirs, today, mine) : suggestLoad(loadHist, rx as Prescription, plan.week as GymWeek),
       last: past[0] ? { day: past[0].day, sets: past[0].sets.map((s) => ({ setNo: s.setNo, reps: s.reps, weightKg: s.weightKg })) } : null,
       done: active ? sets.filter((s) => s.workoutId === active.id && s.exerciseId === rx.exerciseId).map((s) => ({ setNo: s.setNo, reps: s.reps, weightKg: s.weightKg })) : [],
     };
@@ -71,18 +80,21 @@ async function state(userId: number, pick?: SessionId) {
   // Recovery: hours since the last gym session ended, and since the last swim today/yesterday.
   const lastDone = history.find((h) => h.endedAt && (!active || h.id !== active.id));
   const gap = lastDone ? sessionGapHours(lastDone.endedAt!, new Date().toISOString()) : null;
-  const note = gap != null && !active ? recoveryNote(gap, sessionKind(lastDone!.session), "gym") : null;
+  const note = gap != null && !active ? recoveryNote(gap, own ? sessionKind(lastDone!.session) : "strength", "gym") : null;
 
+  const nameOf = (id: string) => (own ? SESSION_NAME[id as SessionId] : mine!.plan.sessions.find((x) => x.id === id)?.name ?? "Workout");
   return {
     today,
+    custom: !own,
+    sessions: mine?.plan.sessions.map((x) => ({ id: x.id, name: x.name })) ?? null,
     session: plan.session,
-    sessionName: SESSION_NAME[plan.session],
+    sessionName: nameOf(plan.session),
     mode: plan.mode,
     week: plan.week,
     active,
     exercises,
     recovery: note,
-    recent: history.filter((h) => h.endedAt).slice(0, 12).map((h) => ({ ...h, name: SESSION_NAME[h.session], sets: sets.filter((s) => s.workoutId === h.id).length })),
+    recent: history.filter((h) => h.endedAt).slice(0, 12).map((h) => ({ ...h, name: nameOf(h.session), sets: sets.filter((s) => s.workoutId === h.id).length })),
   };
 }
 
@@ -91,7 +103,7 @@ export async function GET(req: Request) {
   const who = await requireUser();
   if ("res" in who) return who.res;
   const s = new URL(req.url).searchParams.get("session");
-  return NextResponse.json(await state(who.id, s === "S1" || s === "S2" || s === "S3" ? s : undefined));
+  return NextResponse.json(await state(who.id, s ?? undefined));
 }
 
 export async function POST(req: Request) {
@@ -102,8 +114,9 @@ export async function POST(req: Request) {
   const today = todayKey();
 
   if (b.action === "start") {
-    const pick: SessionId | undefined = ["S1", "S2", "S3"].includes(b.session) ? b.session : undefined;
+    const pick = typeof b.session === "string" ? b.session : undefined;
     const cur = await state(who.id, pick);
+    if (!cur.session) return NextResponse.json({ error: "Set up a gym plan first." }, { status: 400 });
     if (!cur.active) {
       await sql`insert into gym_workouts (user_id, day, session, mode) values (${who.id}, ${today}, ${cur.session}, ${cur.mode})`;
       // Today's plan is left alone: the day you set in the morning stays as it is.

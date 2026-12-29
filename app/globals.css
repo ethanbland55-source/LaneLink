@@ -160,6 +160,9 @@ body[data-area="nutrition"] .sky .motif {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+  /* Room for the tails of g and y, without moving anything. */
+  padding-bottom: 0.16em;
+  margin-bottom: -0.16em;
 }
 
 /* ---------------------------------------------------------------- */

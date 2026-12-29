@@ -3,6 +3,8 @@ import { ensureSchema, sql } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { defaultAnchor, readMeets, readOverrides, readProfile, todayKey } from "@/lib/lane";
 import { gymSeason } from "@/lib/gymplan";
+import { customWeek } from "@/lib/gymcustom";
+import { isOwner } from "@/lib/owner";
 import { swimRange } from "@/lib/season";
 import { addDays, weekStart } from "@/lib/dates";
 
@@ -16,12 +18,21 @@ async function view(userId: number) {
   const lastMeet = meets.length ? meets[meets.length - 1].end : today;
   const to = addDays(weekStart(lastMeet > addDays(today, 84) ? lastMeet : addDays(today, 112)), 6);
   const anchor = defaultAnchor(p, today);
+  const own = isOwner(userId);
+  // Their own gym plan, if they have one. Without one the calendar is just the swimming.
+  const ctx = { plan: p.gymPlan ?? { sessions: [] }, taper: p.gymTaper, meets, overrides };
+  const mine = () => Array.from({ length: Math.round((Date.parse(to) - Date.parse(from)) / 604800000) }, (_, i) => {
+    const w = customWeek(addDays(from, 7 * i), ctx);
+    return p.gymPlan ? w : { ...w, mode: "build" as const, label: "", lines: [], change: null };
+  });
   return {
     today,
+    custom: !own,
+    hasGym: own || !!p.gymPlan,
     waveAnchor: anchor,
     meets,
     overrides,
-    weeks: gymSeason(from, to, { meets, overrides, waveAnchor: anchor }),
+    weeks: own ? gymSeason(from, to, { meets, overrides, waveAnchor: anchor }) : mine(),
     days: swimRange(from, to, meets).map((d) => ({ day: d.day, phase: d.phase, volumePct: d.volumePct, meet: d.meet?.id ?? null })),
   };
 }

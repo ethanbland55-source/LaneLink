@@ -47,6 +47,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
     );
   }
 
+  if (path === "/welcome") {
+    return (
+      <>
+        <Fresh />
+        <Lock />
+        {children}
+      </>
+    );
+  }
+
   return (
     <>
       <Fresh />

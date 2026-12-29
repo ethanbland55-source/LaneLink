@@ -6,9 +6,9 @@ import { Sheet } from "../ui/sheet";
 import { IconPlus, IconTrophy } from "../ui/icons";
 
 type Meet = { id: string; name: string; start: string; end: string; course: "SC" | "LC"; priority: "A" | "B" | "C"; fullSend?: boolean; fullSendFrom?: string | null; venue: string | null };
-type Week = { weekStart: string; mode: "build" | "taper" | "off"; strengthReps: number; powerReps: number; waveCycle: number; source: string; label: string; change: { day: string; mode: "build" | "taper" | "off" } | null };
+type Week = { weekStart: string; mode: "build" | "taper" | "off"; strengthReps: number; powerReps: number; waveCycle: number; source: string; lines?: string[]; label: string; change: { day: string; mode: "build" | "taper" | "off" } | null };
 type Day = { day: string; phase: string; volumePct: number; meet: string | null };
-type Season = { today: string; waveAnchor: string; meets: Meet[]; overrides: { weekStart: string; strengthReps?: number; powerReps?: number; off?: boolean }[]; weeks: Week[]; days: Day[] };
+type Season = { today: string; custom: boolean; hasGym: boolean; waveAnchor: string; meets: Meet[]; overrides: { weekStart: string; strengthReps?: number; powerReps?: number; off?: boolean }[]; weeks: Week[]; days: Day[] };
 type Ev = { id: number; event: string; course: string; targetMs: number | null; pbMs: number | null };
 type Res = { id: number; eventId: number; meetId: number | null; meetName: string | null; day: string; timeMs: number; round: string | null };
 
@@ -143,7 +143,13 @@ export default function SeasonPage() {
                   )}
                 </div>
                 <div className="w-[4.8rem] shrink-0 text-right">
-                  {w.mode === "off" ? (
+                  {w.lines ? (
+                    w.lines.slice(0, 3).map((l, k) => (
+                      <span key={k} className="num block truncate text-[0.7rem] font-extrabold" style={{ color: w.mode === "taper" ? "var(--volt-1)" : "var(--color-mut)" }}>
+                        {l}
+                      </span>
+                    ))
+                  ) : w.mode === "off" ? (
                     <span className="text-[0.75rem] font-extrabold text-[var(--color-dim)]">No gym</span>
                   ) : w.mode === "taper" ? (
                     <span className="num text-[0.75rem] font-extrabold" style={{ color: "var(--volt-1)" }}>
@@ -156,7 +162,7 @@ export default function SeasonPage() {
                   )}
                   {w.change && (
                     <span className="block text-[0.62rem] font-bold text-[var(--color-mut)]">
-                      {w.change.mode === "taper" ? "2×3" : w.change.mode === "off" ? "off" : "build"} from {fmtDay(w.change.day, { weekday: "short" })}
+                      {w.change.mode === "taper" ? (d.custom ? "taper" : "2×3") : w.change.mode === "off" ? "off" : "build"} from {fmtDay(w.change.day, { weekday: "short" })}
                     </span>
                   )}
                   {over && <span className="text-[0.6rem] font-bold uppercase tracking-wider text-[var(--color-dim)]">set</span>}
@@ -263,6 +269,8 @@ export default function SeasonPage() {
         {week && (
           <WeekForm
             w={week}
+            custom={d.custom}
+            hasGym={d.hasGym}
             o={d.overrides.find((o) => o.weekStart === week.weekStart)}
             onSave={async (body) => {
               await post(body);
@@ -351,26 +359,27 @@ function MeetForm({ m, onSave, onDelete }: { m: Partial<Meet>; onSave: (m: Parti
   );
 }
 
-function WeekForm({ w, o, onSave }: { w: Week; o?: { strengthReps?: number; powerReps?: number; off?: boolean }; onSave: (b: any) => void }) {
+function WeekForm({ w, o, onSave, custom, hasGym }: { w: Week; custom: boolean; hasGym: boolean; o?: { strengthReps?: number; powerReps?: number; off?: boolean }; onSave: (b: any) => void }) {
   const [sr, setSr] = useState<number>(o?.strengthReps ?? w.strengthReps);
   const [pr, setPr] = useState<number>(o?.powerReps ?? w.powerReps);
   const [off, setOff] = useState(!!o?.off);
-  if (w.mode !== "build")
-    return <p className="text-sm text-[var(--color-mut)]">{w.mode === "taper" ? "Taper week: everything 2 × 3 at 80%." : "No gym — the meet's too close."}</p>;
+  if (!hasGym) return <p className="text-sm text-[var(--color-mut)]">Set up a gym plan and its weeks show here.</p>;
+  if (w.mode !== "build" && !(custom && o?.off))
+    return <p className="text-sm text-[var(--color-mut)]">{w.mode === "taper" ? custom ? `Taper week: ${w.lines?.[0] ?? ""}.` : "Taper week: everything 2 × 3 at 80%." : "No gym — the meet's too close."}</p>;
   return (
     <div className="space-y-4">
-      <div>
+      {!custom && <><div>
         <div className="eyebrow mb-2">S1 · Strength reps</div>
         <Segmented options={[8, 5, 3].map((n) => ({ value: String(n), label: `× ${n}` }))} value={String(sr)} onChange={(v) => setSr(Number(v))} />
       </div>
       <div>
         <div className="eyebrow mb-2">S2 · S3 · Power wave</div>
         <Segmented options={[3, 4, 5].map((n) => ({ value: String(n), label: `× ${n}` }))} value={String(pr)} onChange={(v) => setPr(Number(v))} />
-      </div>
+      </div></>}
       <label className="flex items-center gap-2 text-sm font-bold">
         <input type="checkbox" className="h-5 w-5 accent-[var(--a1)]" checked={off} onChange={(e) => setOff(e.target.checked)} /> Week off
       </label>
-      <p className="text-[0.75rem] text-[var(--color-dim)]">Weeks after this follow on from it.</p>
+      {!custom && <p className="text-[0.75rem] text-[var(--color-dim)]">Weeks after this follow on from it.</p>}
       <div className="flex gap-2">
         {o && (
           <button className="btn" onClick={() => onSave({ clearWeek: w.weekStart })}>

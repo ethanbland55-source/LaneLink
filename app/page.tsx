@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Hero, MacroChips, MacroDonut, MacroLine, MiniSplit, Segmented, Waiting, addDaysClient, fmtDay, MACRO_COLOUR } from "./ui/bits";
 import { getJson } from "./ui/net";
 import { add, apply, flush, overlay, waiting, type Change } from "./ui/dayqueue";
 import { Sheet } from "./ui/sheet";
+import { GetStarted, Tour } from "./ui/tour";
 import { IconCheck, IconChevron, IconEye, IconGym, IconMoon, IconClose, IconPill, IconScale, IconSwim, IconTreat, IconTrophy } from "./ui/icons";
 import type { Today } from "@/lib/lane";
 import type { DayKind, Focus, PlannedSlot, Slot } from "@/lib/day";
@@ -53,6 +55,7 @@ export default function Fuel() {
   const [busy, setBusy] = useState(false);
   const [sheet, setSheet] = useState<null | "focus" | "treat" | "energy" | { swap: PlannedSlot }>(null);
   const [pickKind, setPickKind] = useState(false);
+  const router = useRouter();
 
   const [unsent, setUnsent] = useState(false);
   const shown = useRef<string | null>(null);
@@ -147,8 +150,19 @@ export default function Fuel() {
   }
 
   const today = todayNow();
+  const guide = t?.guide ?? null;
+  const setUp = !guide || guide.setup;
+  useEffect(() => {
+    if (!setUp) router.replace("/welcome");
+  }, [setUp, router]);
 
-  if (!t) {
+  /** Remember a first-time prompt as seen. */
+  function seen(g: { tour?: boolean; hidden?: boolean; noGym?: boolean }) {
+    setT((x) => (x?.guide ? { ...x, guide: { ...x.guide, ...g } } : x));
+    fetch("/api/me", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ guide: g }) }).catch(() => {});
+  }
+
+  if (!t || !setUp) {
     return <Waiting failed={err} retry={() => load(day ?? undefined)} />;
   }
 
@@ -190,9 +204,12 @@ export default function Fuel() {
         title="Fuel"
       />
 
+      {guide && !guide.hidden && <GetStarted g={guide} onHide={() => seen({ hidden: true })} onNoGym={() => seen({ noGym: true })} />}
+      {guide && !guide.tour && <Tour onDone={() => (window.scrollTo({ top: 0, behavior: "smooth" }), seen({ tour: true }))} />}
+
       {/* ---- What kind of day ------------------------------------------------ */}
       {!t.row.set || pickKind ? (
-        <section className="rise rise-1 panel-hot p-4">
+        <section data-tour="day" className="rise rise-1 panel-hot p-4">
           <div className="flex items-center justify-between">
             <div>
               <div className="text-lg font-extrabold wide">What's {rel === "Today" ? "today" : "the day"}?</div>
@@ -229,7 +246,7 @@ export default function Fuel() {
           </div>
         </section>
       ) : (
-        <section className="rise rise-1 flex flex-wrap items-center gap-2">
+        <section data-tour="day" className="rise rise-1 flex flex-wrap items-center gap-2">
           <button className="chip press" data-on="true" onClick={() => setPickKind(true)}>
             <KindIcon kind={t.row.kind} size={14} /> {kind.label}
             <IconChevron dir="down" size={12} />
@@ -256,7 +273,7 @@ export default function Fuel() {
 
       {/* ---- The day's numbers --------------------------------------------- */}
       {plan ? (
-        <section className="rise rise-2 panel overflow-hidden p-5">
+        <section data-tour="numbers" className="rise rise-2 panel overflow-hidden p-5">
           <div className="grid items-center gap-5 sm:grid-cols-[auto_1fr]">
             <button className="press mx-auto" onClick={() => setSheet("energy")} aria-label="How this was worked out">
               <MacroDonut m={plan.target} />
@@ -333,7 +350,7 @@ export default function Fuel() {
         </button>
       </section>
 
-      <Link href="/meals" className="rise rise-4 panel press flex items-center justify-between p-4">
+      <Link href="/meals" data-tour="meals" className="rise rise-4 panel press flex items-center justify-between p-4">
         <div>
           <div className="text-sm font-extrabold">Meals & foods</div>
         </div>
@@ -389,10 +406,13 @@ function MealCard({ s, i, custom, onEaten, onSwap, onTime }: { s: PlannedSlot; i
               <span className="eyebrow">{s.label}</span>
               <TimeTap value={s.at} custom={custom} onChange={onTime} label={`${s.label} time`} />
             </div>
-            <button className="mt-0.5 block max-w-full truncate text-left text-[1.05rem] font-extrabold wide" onClick={onSwap}>
-              {s.recipeName == null ? (
-                <span className="text-[var(--color-mut)]">Nothing set up</span>
-              ) : s.recipeName.toLowerCase().replace(/[^a-z]/g, "") === s.label.toLowerCase().replace(/[^a-z]/g, "") && s.items.length ? (
+            {s.recipeName == null && (
+              <Link href={`/meals?new=${s.slot}`} className="mt-0.5 block text-[1.05rem] font-extrabold wide" style={{ color: "var(--a1)" }}>
+                No {s.label.toLowerCase()} yet — add one
+              </Link>
+            )}
+            <button hidden={s.recipeName == null} className="mt-0.5 block max-w-full truncate text-left text-[1.05rem] font-extrabold wide" onClick={onSwap}>
+              {s.recipeName == null ? null : s.recipeName.toLowerCase().replace(/[^a-z]/g, "") === s.label.toLowerCase().replace(/[^a-z]/g, "") && s.items.length ? (
                 s.items.map((it) => it.name).join(", ")
               ) : (
                 s.recipeName
@@ -432,10 +452,14 @@ function MealCard({ s, i, custom, onEaten, onSwap, onTime }: { s: PlannedSlot; i
           </div>
         )}
         <div className="mt-3 transition-opacity duration-300" style={{ opacity: s.eaten ? 0.45 : 1 }}>
-          <MiniSplit m={s.macros} />
-          <div className="mt-2">
-            <MacroChips m={s.macros} compact />
-          </div>
+          {(s.recipeName != null || s.supps.length > 0) && (
+            <>
+              <MiniSplit m={s.macros} />
+              <div className="mt-2">
+                <MacroChips m={s.macros} compact />
+              </div>
+            </>
+          )}
         </div>
         {open && (
           <ul className="pop mt-3 divide-y divide-white/5 rounded-2xl bg-black/25 px-3">
@@ -470,7 +494,7 @@ function SessionRow({ type, at, t, i }: { type: "swim" | "gym"; at: string | nul
       >
         <div>
           <div className="text-sm font-extrabold" style={{ color: colour }}>
-            {swim ? "Swim" : `Gym · ${t.gym.session}`}
+            {swim ? "Swim" : t.gym.none ? "Gym" : `Gym · ${t.gym.name ?? t.gym.session}`}
             {at ? <span className="num ml-2 text-[var(--color-mut)]">{at}</span> : null}
           </div>
           {(() => {
@@ -478,8 +502,10 @@ function SessionRow({ type, at, t, i }: { type: "swim" | "gym"; at: string | nul
               ? logged && "distance" in logged
                 ? `${(logged.distance / 1000).toFixed(1)} km · ${logged.estMin} min`
                 : "Add set"
-              : t.gym.mode === "off"
-                ? "Off — meet week"
+              : t.gym.none && !t.gymToday
+                ? "Set up your plan"
+                : t.gym.mode === "off"
+                ? t.gym.name != null ? "No gym" : "Off — meet week"
                 : t.gymToday
                   ? t.gymToday.endedAt
                     ? "Done"
@@ -502,6 +528,7 @@ function FocusSheet({ t, onSet }: { t: Today; onSet: (b: { focus?: Focus; focusA
     setBusy(false);
   };
   const active = t.plan?.focus ?? t.coach.focus;
+  if (t.growing) return <p className="text-sm text-[var(--color-mut)]">You're under 18, so your plan always keeps you fully fuelled.</p>;
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between rounded-2xl bg-black/25 p-3">

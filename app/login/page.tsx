@@ -13,7 +13,8 @@ function Login() {
   const router = useRouter();
   const params = useSearchParams();
   const next = params.get("next") || "/";
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [mode, setMode] = useState<"signin" | "signup">(params.get("invite") ? "signup" : "signin");
+  const [invite, setInvite] = useState(params.get("invite") ?? "");
   const [user, setUser] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -49,7 +50,7 @@ function Login() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(
         mode === "signup"
-          ? { action: "signup", user, password, display_name: name || user, device: localStorage.getItem("lane_device") }
+          ? { action: "signup", user, password, display_name: name || user, invite, device: localStorage.getItem("lane_device") }
           : { user, password, device: localStorage.getItem("lane_device") }
       ),
     });
@@ -118,6 +119,9 @@ function Login() {
                 : "Make an account. You'll set an unlock pattern next."}
             </p>
             {mode === "signup" && (
+              <input className="field num uppercase placeholder:normal-case" placeholder="Invite code" aria-label="Invite code" value={invite} onChange={(e) => setInvite(e.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck={false} />
+            )}
+            {mode === "signup" && (
               <input className="field" placeholder="Your name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
             )}
             <input className="field" placeholder="Username" value={user} onChange={(e) => setUser(e.target.value)} autoComplete="username" autoCapitalize="none" />
@@ -130,11 +134,11 @@ function Login() {
               autoComplete={mode === "signin" ? "current-password" : "new-password"}
             />
             {err && <p className="text-sm font-semibold text-[var(--color-bad)]">{err}</p>}
-            <button className="btn btn-hot w-full" disabled={busy || !user || !password} style={{ ["--a1" as any]: "#ff9a3c", ["--a2" as any]: "#2ee6d6" }}>
+            <button className="btn btn-hot w-full" disabled={busy || !user || !password || (mode === "signup" && !invite.trim())} style={{ ["--a1" as any]: "#ff9a3c", ["--a2" as any]: "#2ee6d6" }}>
               {busy ? "…" : mode === "signin" ? "Sign in" : "Create account"}
             </button>
-            <button type="button" className="btn btn-ghost btn-sm w-full" onClick={() => setMode(mode === "signin" ? "signup" : "signin")}>
-              {mode === "signin" ? "New here? Make an account" : "Have an account? Sign in"}
+            <button type="button" className="btn btn-ghost btn-sm w-full" onClick={() => (setErr(""), setMode(mode === "signin" ? "signup" : "signin"))}>
+              {mode === "signin" ? "Got an invite code? Make an account" : "Have an account? Sign in"}
             </button>
           </form>
         ) : (

@@ -142,6 +142,8 @@ export type DayInput = {
   seed?: number;
   treat?: Treat | null;
   supplements?: SuppIn[];
+  /** Keep foods in proportion gently, without the owner's own strong preferences. */
+  softPairs?: boolean;
 };
 
 export type Eaten = { /** The time the tick filled in, so unticking can take it back out. */ at?: string | null; recipeId: number | null; name: string | null; items: { foodId: number; grams: number }[]; /** Weighed out or cooking: the grams are kept, but it isn't eaten yet. */ held?: boolean };
@@ -567,7 +569,7 @@ export function boundFor(f: Food, it?: RecipeItem): Bound {
 /* Solver                                                              */
 /* ------------------------------------------------------------------ */
 
-type Var = { slot: number; food: Food; b: Bound };
+type Var = { soft?: boolean; slot: number; food: Food; b: Bound };
 
 /**
  * Bounded least squares by coordinate descent.
@@ -589,7 +591,7 @@ function solve(vars: Var[], slotT: Macros[], dayT: Macros, fixedSlot: Macros[], 
   const R = 0.04;
 
   const g = vars.map((v) => v.b.typical);
-  const pairs = pairsIn(vars);
+  const pairs = pairsIn(vars, vars.some((v) => v.soft));
   const paired = new Set(pairs.flatMap((p) => [p.a, p.b]));
   const per = vars.map((v) => ({
     protein: v.food.protein_100 / 100,
@@ -657,7 +659,7 @@ function solve(vars: Var[], slotT: Macros[], dayT: Macros, fixedSlot: Macros[], 
 
 /** Round to something you can weigh, then nudge the most flexible carb and protein foods to repair the day. */
 function roundAndRepair(vars: Var[], g: number[], dayT: Macros, dayFixed: Macros): { grams: number[]; err: number } {
-  const pairs = pairsIn(vars);
+  const pairs = pairsIn(vars, vars.some((v) => v.soft));
   const out = g.map((x, i) => {
     const b = vars[i].b;
     const step = b.unit ?? b.step;
@@ -857,7 +859,7 @@ function layDay(input: DayInput): DayPlan {
       if (!f) continue;
       const b = boundFor(f, it);
       const g = had?.length ? had[k].grams : null;
-      vars.push({ slot: s, food: f, b: g == null ? b : { ...b, min: g, max: g, typical: Math.max(1, g) } });
+      vars.push({ slot: s, food: f, soft: input.softPairs, b: g == null ? b : { ...b, min: g, max: g, typical: Math.max(1, g) } });
     }
   });
 

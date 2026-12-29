@@ -19,6 +19,7 @@
  */
 
 import { sql } from "./db";
+import { randomInt } from "node:crypto";
 import { checkPassword, checkUsername, hashPassword, newSalt, normaliseUsername, passwordMatches } from "./auth";
 
 export type Account = {
@@ -80,6 +81,29 @@ export async function signIn(username: unknown, password: unknown): Promise<Acco
   return toAccount(row);
 }
 
+/** No 0/O, 1/I/L: it gets read off a screen and typed into a phone. */
+const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const plainCode = (v: unknown) => (typeof v === "string" ? v.toUpperCase().replace(/[^A-Z0-9]/g, "") : "");
+
+/** The code that lets someone sign up, made the first time it's asked for. `fresh` replaces it, so the old one stops working. */
+export async function inviteCode(fresh = false): Promise<string> {
+  if (!fresh) {
+    const rows = (await sql`select value from schema_meta where key = 'invite'`) as any[];
+    if (rows[0]) return String(rows[0].value);
+  }
+  const code = Array.from({ length: 8 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join("").replace(/^(.{4})/, "$1-");
+  const rows = (await sql`
+    insert into schema_meta (key, value) values ('invite', ${code})
+    on conflict (key) do update set value = case when ${fresh}::boolean then excluded.value else schema_meta.value end, updated_at = now()
+    returning value`) as any[];
+  return String(rows[0].value);
+}
+
+async function invited(code: unknown): Promise<boolean> {
+  const rows = (await sql`select value from schema_meta where key = 'invite'`) as any[];
+  return !!rows[0] && plainCode(code) === plainCode(rows[0].value);
+}
+
 export type SignUpResult = { account: Account } | { error: string };
 
 /**
@@ -93,8 +117,10 @@ export type SignUpResult = { account: Account } | { error: string };
 export async function signUp(
   username: unknown,
   password: unknown,
-  displayName: unknown
+  displayName: unknown,
+  invite: unknown
 ): Promise<SignUpResult> {
+  if (!(await invited(invite))) return { error: plainCode(invite) ? "That invite code isn't right." : "You need an invite code to sign up." };
   const nameError = checkUsername(username);
   if (nameError) return { error: nameError };
   const pwError = checkPassword(password);

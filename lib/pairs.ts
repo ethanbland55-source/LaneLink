@@ -31,8 +31,8 @@ const plate = (f: F) => (/pasta|spaghetti|penne|fusilli|\brice\b(?! cake)/i.test
 
 export type Pair = { a: number; b: number; lo: number; hi: number; size: number; pull: number };
 
-/** Every pair that applies, as indexes into the solver's foods. */
-export function pairsIn(vars: { slot: number; food: F; b: { typical: number } }[]): Pair[] {
+/** Every pair that applies, as indexes into the solver's foods. `soft` leaves out how strongly Ethan feels about some of them. */
+export function pairsIn(vars: { slot: number; food: F; b: { typical: number } }[], soft = false): Pair[] {
   const out: Pair[] = [];
   vars.forEach((x, a) =>
     vars.forEach((y, b) => {
@@ -41,7 +41,7 @@ export function pairsIn(vars: { slot: number; food: F; b: { typical: number } }[
       if (!r) return;
       const k = plate(y.food) / plate(x.food);
       const lo = r.lo * k, hi = (r.hi ?? Infinity) * k;
-      out.push({ a, b, lo, hi, size: Math.max(1, (r.hi ? (lo + hi) / 2 : lo * 1.3) * y.b.typical), pull: PULL * (r.firm ?? 1) });
+      out.push({ a, b, lo, hi, size: Math.max(1, (r.hi ? (lo + hi) / 2 : lo * 1.3) * y.b.typical), pull: PULL * (soft ? 1 : r.firm ?? 1) });
     })
   );
   return out;

@@ -45,6 +45,10 @@ export async function POST(req: Request) {
   if (b.type === "food") {
     const name = String(b.name ?? "").trim().slice(0, 60);
     if (!name) return NextResponse.json({ error: "Give it a name." }, { status: 400 });
+    const blank = (v: unknown) => v == null || v === "";
+    const macros = [b.protein_100, b.carbs_100, b.fat_100];
+    if (blank(b.kcal_100) && macros.every(blank)) return NextResponse.json({ error: "Add the calories, protein, carbs and fat from the label." }, { status: 400 });
+    if (macros.every(blank) && Number(b.kcal_100) > 0) return NextResponse.json({ error: "Add the protein, carbs and fat too — the plan needs them." }, { status: 400 });
     const m = { kcal_100: n(b.kcal_100, 0, 950) ?? 0, protein_100: n(b.protein_100, 0, 100) ?? 0, carbs_100: n(b.carbs_100, 0, 100) ?? 0, fat_100: n(b.fat_100, 0, 100) ?? 0 };
     if (!m.kcal_100) m.kcal_100 = Math.round(m.protein_100 * 4 + m.carbs_100 * 4 + m.fat_100 * 9);
     const prof = profileFor(name, m);

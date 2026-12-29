@@ -35,7 +35,7 @@ let schemaReady: Promise<void> | null = null;
  * a database stamped with an older number runs the whole migration again, and
  * every statement in it is `if not exists`, so running it again is harmless.
  */
-const SCHEMA_VERSION = "2026-12-24.1-eaten";
+const SCHEMA_VERSION = "2026-12-29.1-accounts";
 
 /**
  * Creates the tables if they don't exist, adds any columns a newer version
@@ -681,6 +681,12 @@ async function createSchema() {
   await sql`alter table profile add column if not exists wave_anchor date`;
   await sql`alter table profile add column if not exists lane_steer numeric not null default 0`;
   await sql`alter table profile add column if not exists lane_steer_on date`;
+  // Other people's accounts: their own gym plan and taper, whether they've filled in
+  // who they are, and which of the first-time prompts they've seen.
+  await sql`alter table profile add column if not exists gym_plan jsonb`;
+  await sql`alter table profile add column if not exists gym_taper jsonb`;
+  await sql`alter table profile add column if not exists setup_done boolean not null default false`;
+  await sql`alter table profile add column if not exists guide jsonb not null default '{}'::jsonb`;
 
   // --- Food library: foods, and meals built from them (no fixed grams) ------
   await sql`create table if not exists foods (

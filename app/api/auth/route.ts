@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { usingDefaults } from "@/lib/auth";
-import { accountById, changePassword, listAccounts, renameAccount, signIn, signUp } from "@/lib/accounts";
+import { accountById, changePassword, inviteCode, listAccounts, renameAccount, signIn, signUp } from "@/lib/accounts";
 import { ensureSchema } from "@/lib/db";
+import { isOwner } from "@/lib/owner";
 import { currentUser } from "@/lib/session";
 import {
   DEVICE_COOKIE,
@@ -44,6 +45,8 @@ export async function GET() {
       lockMinutes: lock,
       devices: devices.map((d) => ({ ...d, current: d.id === here?.id })),
       weakSecret: usingDefaults(),
+      owner: isOwner(id),
+      invite: isOwner(id) ? await inviteCode() : null,
     });
   } catch {
     return NextResponse.json({ me: null });
@@ -57,7 +60,7 @@ export async function POST(req: Request) {
 
   let userId: number;
   if (body?.action === "signup") {
-    const made = await signUp(body.user, body.password, body.display_name);
+    const made = await signUp(body.user, body.password, body.display_name, body.invite);
     if ("error" in made) return NextResponse.json({ error: made.error }, { status: 400 });
     userId = made.account.id;
   } else {
@@ -89,6 +92,7 @@ export async function PUT(req: Request) {
     const { sql } = await import("@/lib/db");
     await sql`update users set lock_minutes = ${m} where id = ${id}`;
   }
+  if (body?.new_invite === true && isOwner(id)) await inviteCode(true);
   if (typeof body?.revoke_device === "string") await revokeDevice(id, body.revoke_device);
   if (body?.password != null) {
     const done = await changePassword(id, body.current, body.password);

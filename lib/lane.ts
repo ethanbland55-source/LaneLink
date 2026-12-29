@@ -11,6 +11,8 @@ import { isScan, trendLine, type WeighIn } from "./trend";
 import { SEGMENT_KEYS, EXTRA_KEYS } from "./scan";
 import { swimDay, type Meet, type SwimDay } from "./season";
 import { gymDay, nextSession, type GymDay, type SessionId, type WeekOverride } from "./gymplan";
+import { customDay, storedPlan, storedTaper, type GymPlan, type GymTaper } from "./gymcustom";
+import { isOwner } from "./owner";
 import { parseSet } from "./swimset";
 import { addDays, weekdayOf } from "./dates";
 
@@ -44,7 +46,16 @@ export type LaneProfile = {
   steer: number;
   steerOn: string | null;
   waveAnchor: string | null;
+  /** Their own gym plan. The owner's is built in, so his is always null here. */
+  gymPlan: GymPlan | null;
+  gymTaper: GymTaper;
+  /** False until they've said who they are: the plan would be for somebody else. */
+  setupDone: boolean;
+  guide: { tour?: boolean; hidden?: boolean; noGym?: boolean };
 };
+
+/** Under 18: always fully fuelled, never cut. The owner's account is as he set it. */
+export const growing = (userId: number, p: LaneProfile, day: string) => !isOwner(userId) && p.dob != null && ageOn(p.dob, day) < 18;
 
 export async function readProfile(userId: number): Promise<LaneProfile> {
   const rows = (await sql`select * from profile where id = ${userId}`) as any[];
@@ -61,6 +72,10 @@ export async function readProfile(userId: number): Promise<LaneProfile> {
     steer: Number(p.lane_steer) || 0,
     steerOn: p.lane_steer_on ? iso(p.lane_steer_on) : null,
     waveAnchor: p.wave_anchor ? iso(p.wave_anchor) : null,
+    gymPlan: storedPlan(p.gym_plan),
+    gymTaper: storedTaper(p.gym_taper),
+    setupDone: isOwner(userId) || !!p.setup_done,
+    guide: p.guide ?? {},
   };
 }
 
@@ -301,7 +316,7 @@ export type Today = {
   plan: DayPlan | null;
   coach: CoachOut;
   swimDay: SwimDay;
-  gym: GymDay;
+  gym: { session: string; mode: GymDay["mode"]; /** Their own session's name. */ name?: string; /** No plan written yet. */ none?: boolean };
   gymToday: { id: number; session: string; startedAt: string; endedAt: string | null } | null;
   swims: SwimRow[];
   body: Body;
@@ -309,6 +324,9 @@ export type Today = {
   focusAuto: boolean;
   focusChosen: Focus;
   lastWeighIn: string | null;
+  growing: boolean;
+  /** What a new account still has to do. Null for the owner. */
+  guide: { setup: boolean; tour: boolean; hidden: boolean; noGym: boolean; foods: number; mains: number; gym: boolean; kind: boolean } | null;
 };
 
 export async function buildToday(userId: number, day: string): Promise<Today> {
@@ -344,13 +362,22 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
     steerOn: p.steerOn,
     protect,
   });
+  const young = growing(userId, p, day);
+  if (young) {
+    c.focus = "perform";
+    c.focusWhy = "Under 18 — always fully fuelled.";
+    if (c.steer < 0) c.steer = 0;
+    c.steerChanged = c.steer !== p.steer;
+  }
   if (c.steerChanged && day === todayKey()) {
     await sql`update profile set lane_steer = ${c.steer}, lane_steer_on = ${day} where id = ${userId}`;
   }
 
   const completed = history.filter((h) => h.endedAt).map((h) => ({ day: h.day, session: h.session, completed: true }));
   const gymToday = history.find((h) => h.day === day) ?? null;
-  const gym = gymDay(day, { meets, overrides, waveAnchor: defaultAnchor(p, day), history: completed.filter((h) => h.day < day || !gymToday) }, (gymToday?.session as SessionId) ?? undefined);
+  const own = isOwner(userId);
+  const theirs = own || !p.gymPlan ? null : customDay(day, { plan: p.gymPlan, taper: p.gymTaper, meets, overrides, history: completed.filter((h) => h.day < day || !gymToday) }, gymToday?.session);
+  const gym: Today["gym"] = !own ? (theirs ? { session: theirs.session, mode: theirs.mode, name: theirs.name } : { session: "", mode: "build", none: true }) : gymDay(day, { meets, overrides, waveAnchor: defaultAnchor(p, day), history: completed.filter((h) => h.day < day || !gymToday) }, (gymToday?.session as SessionId) ?? undefined);
 
   // Sessions, with the logged facts dropped in where we have them.
   const plannedSwims = row.sessions.filter((s) => s.type === "swim");
@@ -423,6 +450,7 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
         seed: Math.floor(Date.parse(day) / 86400000),
         treat: row.treat ?? null,
         supplements: supps,
+        softPairs: !own,
       });
   if (plan) for (const s of plan.slots) if (row.times[s.key]) s.at = row.times[s.key]!;
 
@@ -440,5 +468,18 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
     focusAuto: p.focusAuto,
     focusChosen: p.focus,
     lastWeighIn: entries.length ? entries[entries.length - 1].day : null,
+    growing: young,
+    guide: own
+      ? null
+      : {
+          setup: p.setupDone,
+          tour: !!p.guide.tour,
+          hidden: !!p.guide.hidden,
+          noGym: !!p.guide.noGym,
+          foods: foods.filter((f) => f.kcal_100 > 0).length,
+          mains: (["breakfast", "lunch", "dinner"] as const).filter((s) => recipes.some((r) => r.slots.includes(s) && r.items.length)).length,
+          gym: !!p.gymPlan,
+          kind: row.set,
+        },
   };
 }

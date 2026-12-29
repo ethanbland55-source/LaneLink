@@ -1,13 +1,15 @@
 "use client";
 
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Hero, Segmented, Spinner, fmtDay } from "../ui/bits";
 import { Sheet } from "../ui/sheet";
 import { PatternPad, type PadState } from "../ui/pattern-pad";
-import { IconCopy, IconCheck } from "../ui/icons";
+import { IconCopy, IconCheck, IconChevron } from "../ui/icons";
 
 type Profile = { sex: "male" | "female"; dob: string | null; heightCm: number; weightKg: number; neat: number; bfTarget: number | null; waveAnchor: string | null };
-type Auth = { me: { display_name: string; username: string }; lockMinutes: number; devices: { id: string; label: string; lastSeen: string | null; current: boolean }[] };
+type Auth = { owner: boolean; invite: string | null; me: { display_name: string; username: string }; lockMinutes: number; devices: { id: string; label: string; lastSeen: string | null; current: boolean }[] };
 
 const NEAT = [
   { v: 1.2, label: "Desk" },
@@ -16,6 +18,7 @@ const NEAT = [
 ];
 
 export default function Me() {
+  const router = useRouter();
   const [p, setP] = useState<Profile | null>(null);
   const [tokens, setTokens] = useState<{ id: number; label: string; lastUsed: string | null }[]>([]);
   const [auth, setAuth] = useState<Auth | null>(null);
@@ -45,6 +48,7 @@ export default function Me() {
 
   if (!p || !auth) return <div className="grid min-h-[60vh] place-items-center"><Spinner /></div>;
 
+  const young = !auth.owner && !!p.dob && !adult(p.dob);
   return (
     <div className="space-y-5">
       <Hero back="/" eyebrow={auth.me?.display_name ?? ""} title="You" right={saved ? <span className="chip mb-2" data-on="true"><IconCheck size={14} /> Saved</span> : null} />
@@ -57,9 +61,9 @@ export default function Me() {
           <Field label="Height (cm)">
             <input className="field num" inputMode="decimal" defaultValue={Math.round(p.heightCm * 10) / 10} onBlur={(e) => save({ heightCm: Number(e.target.value) })} />
           </Field>
-          <Field label="Body fat target (%)">
+          {!young && <Field label="Body fat target (%)">
             <input className="field num" inputMode="decimal" defaultValue={p.bfTarget ?? ""} onBlur={(e) => save({ bfTarget: e.target.value ? Number(e.target.value) : null })} />
-          </Field>
+          </Field>}
           <Field label="Sex">
             <Segmented options={[{ value: "male", label: "M" }, { value: "female", label: "F" }]} value={p.sex} onChange={(v) => save({ sex: v })} />
           </Field>
@@ -69,11 +73,29 @@ export default function Me() {
         </Field>
       </Card>
 
-      <Card title="Gym">
+      {auth.owner && auth.invite && <InviteCard code={auth.invite} onNew={() => authPut({ new_invite: true })} />}
+
+      {!auth.owner && (
+        <div className="space-y-2.5">
+          <Link href="/gym/plan" className="rise panel press flex items-center justify-between p-4">
+            <span>
+              <span className="block text-sm font-extrabold">Gym plan</span>
+              <span className="text-[0.78rem] text-[var(--color-mut)]">Sessions, cycles and easing off before a meet</span>
+            </span>
+            <IconChevron className="text-[var(--color-mut)]" />
+          </Link>
+          <button className="rise panel press flex w-full items-center justify-between p-4 text-left" onClick={async () => (await save({ guide: { tour: false, hidden: false } }), router.push("/"))}>
+            <span className="text-sm font-extrabold">Show me round again</span>
+            <IconChevron className="text-[var(--color-mut)]" />
+          </button>
+        </div>
+      )}
+
+      {auth.owner && <Card title="Gym">
         <Field label="Any day in a ×3 power week">
           <input type="date" className="field [color-scheme:dark]" defaultValue={p.waveAnchor ?? ""} onChange={(e) => e.target.value && save({ waveAnchor: e.target.value })} />
         </Field>
-      </Card>
+      </Card>}
 
       <FitdaysCard />
 
@@ -258,6 +280,26 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
       <div className="eyebrow">{title}</div>
       {children}
     </section>
+  );
+}
+
+/** Turned 18 yet? */
+function adult(dob: string) {
+  const [y, m, d] = dob.split("-").map(Number);
+  return new Date(y + 18, m - 1, d) <= new Date();
+}
+
+/** The owner's way of letting somebody in. */
+function InviteCard({ code, onNew }: { code: string; onNew: () => void }) {
+  const [sure, setSure] = useState(false);
+  return (
+    <Card title="Invite someone">
+      <div className="display num text-center text-[2rem] tracking-[0.12em]">{code}</div>
+      <Copyable text={`${location.origin}/login?invite=${code}`} />
+      <button className="btn btn-sm w-full" onClick={() => (sure ? (onNew(), setSure(false)) : setSure(true))}>
+        {sure ? "The old code will stop working. Change it?" : "New code"}
+      </button>
+    </Card>
   );
 }
 

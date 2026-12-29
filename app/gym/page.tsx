@@ -1,12 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Hero, Waiting, fmtDay } from "../ui/bits";
 import { getJson, send } from "../ui/net";
 import { IconCheck, IconClose, IconPlay, IconTimer } from "../ui/icons";
 import { Sheet } from "../ui/sheet";
 import { restAfterSet, restState, type RestWindow } from "@/lib/rest";
-import type { SessionId } from "@/lib/gymplan";
 
 type Ex = {
   exerciseId: string;
@@ -20,16 +20,20 @@ type Ex = {
   rest: RestWindow;
   cue: string;
   loaded: boolean;
+  /** How much the + and − buttons move, on a plan of their own. */
+  step?: number;
   suggest: { weightKg: number | null; why: string };
   last: { day: string; sets: { setNo: number; reps: number; weightKg: number | null }[] } | null;
   done: { setNo: number; reps: number; weightKg: number | null }[];
 };
 type State = {
   today: string;
-  session: SessionId;
+  session: string;
+  custom: boolean;
+  sessions: { id: string; name: string }[] | null;
   sessionName: string;
   mode: "build" | "taper" | "off";
-  week: { label: string; strengthReps: number; powerReps: number; waveCycle: number };
+  week: { label: string; strengthReps?: number; powerReps?: number; waveCycle?: number };
   active: { id: number; session: string; startedAt: string } | null;
   exercises: Ex[];
   recovery: string | null;
@@ -41,12 +45,12 @@ const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).p
 
 export default function Gym() {
   const [s, setS] = useState<State | null>(null);
-  const [pick, setPick] = useState<SessionId | null>(null);
+  const [pick, setPick] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  const load = (p?: SessionId | null) =>
-    getJson<State>(`/api/gym${p ? `?session=${p}` : ""}`)
+  const load = (p?: string | null) =>
+    getJson<State>(`/api/gym${p ? `?session=${encodeURIComponent(p)}` : ""}`)
       .then((j) => (setFailed(false), setS(j)))
       .catch(() => setFailed(true));
   useEffect(() => {
@@ -68,9 +72,17 @@ export default function Gym() {
     <div className="space-y-5">
       <Hero eyebrow={s.week.label} title="Gym" />
 
-      {s.mode === "off" ? (
+      {s.custom && !s.session ? (
         <section className="rise rise-1 panel-hot p-5">
-          <div className="text-lg font-extrabold wide">No gym — meet week</div>
+          <div className="text-xl font-extrabold wide">No gym plan yet</div>
+          <p className="mt-1 text-sm text-[var(--color-mut)]">Pick a ready-made one or write your own.</p>
+          <Link href="/gym/plan" className="btn btn-hot mt-5 h-14 w-full text-base">
+            Set up my plan
+          </Link>
+        </section>
+      ) : s.mode === "off" ? (
+        <section className="rise rise-1 panel-hot p-5">
+          <div className="text-lg font-extrabold wide">{s.custom ? "No gym today" : "No gym — meet week"}</div>
         </section>
       ) : (
         <section className="rise rise-1 panel-hot overflow-hidden p-5">
@@ -78,15 +90,20 @@ export default function Gym() {
             <div>
               <div className="eyebrow">Next up</div>
               <div className="mt-1 flex items-baseline gap-3">
-                <span className="display grad-text text-[3.2rem]">{s.session}</span>
-                <span className="text-lg font-extrabold wide">{s.sessionName}</span>
+                {!s.custom && <span className="display grad-text text-[3.2rem]">{s.session}</span>}
+                <span className={s.custom ? "display grad-text break-words text-[2.2rem] leading-tight" : "text-lg font-extrabold wide"}>{s.sessionName}</span>
               </div>
             </div>
-            {s.mode === "taper" && <span className="chip" data-on="true">Taper · 2×3 @80%</span>}
+            {s.mode === "taper" && !s.custom && <span className="chip" data-on="true">Taper · 2×3 @80%</span>}
+            {s.custom && (
+              <Link href="/gym/plan" className="btn btn-sm shrink-0">
+                Edit plan
+              </Link>
+            )}
           </div>
 
-          <div className="mt-3 flex gap-1.5">
-            {(["S1", "S2", "S3"] as SessionId[]).map((x) => (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {(s.sessions ?? ["S1", "S2", "S3"].map((id) => ({ id, name: id }))).map(({ id: x, name }) => (
               <button
                 key={x}
                 className="chip"
@@ -96,7 +113,7 @@ export default function Gym() {
                   load(x);
                 }}
               >
-                {x}
+                {name}
               </button>
             ))}
           </div>
@@ -140,7 +157,7 @@ export default function Gym() {
               <div key={w.id} className="flex items-center justify-between py-3">
                 <span className="text-sm font-bold">
                   <span className="display mr-2" style={{ color: "var(--a1)" }}>
-                    {w.session}
+                    {s.custom ? w.name : w.session}
                   </span>
                   {fmtDay(w.day)}
                 </span>
@@ -242,7 +259,7 @@ function Workout({ s, post, busy, failed }: { s: State; post: (b: any) => Promis
           </button>
           <div className="min-w-0 flex-1">
             <div className="eyebrow truncate">
-              {s.session} · {s.sessionName} · {done}/{total} sets
+              {s.custom ? "" : `${s.session} · `}{s.sessionName} · {done}/{total} sets
             </div>
             <div className="display num text-[2rem] leading-tight">{fmt(elapsed)}</div>
           </div>
@@ -266,7 +283,7 @@ function Workout({ s, post, busy, failed }: { s: State; post: (b: any) => Promis
 
       <Sheet open={cancel} onClose={() => setCancel(false)} title="Cancel workout?">
         <p className="text-sm text-[var(--color-mut)]">
-          The {done} logged set{done === 1 ? "" : "s"} will be deleted and {s.session} stays next.
+          The {done} logged set{done === 1 ? "" : "s"} will be deleted and {s.custom ? s.sessionName : s.session} stays next.
         </p>
         <div className="mt-4 grid grid-cols-2 gap-2">
           <button className="btn h-12" onClick={() => setCancel(false)}>
@@ -329,7 +346,7 @@ function ExerciseCard({ e, i, onLog, onUnlog }: { e: Ex; i: number; onLog: (e: E
           <SetRow key={n} e={e} n={n} onLog={onLog} onUnlog={onUnlog} />
         ))}
       </div>
-      {e.suggest.weightKg != null && e.done.length === 0 && <p className="mt-2 text-[0.7rem] text-[var(--color-dim)]">{e.suggest.why}</p>}
+      {e.suggest.weightKg != null && e.suggest.why && e.done.length === 0 && <p className="mt-2 text-[0.7rem] text-[var(--color-dim)]">{e.suggest.why}</p>}
     </article>
   );
 }
@@ -345,7 +362,7 @@ function Stepper({ value, onChange, step, unit, w = "w-full" }: { value: string;
         −
       </button>
       <input
-        className="num w-0 min-w-0 flex-1 bg-transparent text-center text-[1.15rem] font-extrabold outline-none"
+        className={`num w-0 min-w-0 flex-1 bg-transparent text-center font-extrabold outline-none ${value.length > 3 ? "text-[0.9rem] tracking-tight" : "text-[1.15rem]"}`}
         inputMode="decimal"
         value={value}
         onChange={(ev) => onChange(ev.target.value.replace(/[^\d.]/g, ""))}
@@ -377,7 +394,7 @@ function SetRow({ e, n, onLog, onUnlog }: { e: Ex; n: number; onLog: (e: Ex, n: 
     <div>
       <div className="grid grid-cols-[1.6rem_1fr_6.6rem_3rem] items-center gap-2">
         <span className="display num text-center text-[var(--color-dim)]">{n}</span>
-        <Stepper value={w} onChange={setW} step={e.loaded ? 2.5 : 1.25} unit={e.loaded ? "kg" : "BW"} />
+        <Stepper value={w} onChange={setW} step={e.step ?? (e.loaded ? 2.5 : 1.25)} unit={e.loaded ? "kg" : "BW"} />
         <Stepper value={r} onChange={setR} step={1} unit="reps" />
         <button
           className="grid h-12 w-12 place-items-center rounded-2xl transition"
