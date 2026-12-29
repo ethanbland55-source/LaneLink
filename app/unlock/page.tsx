@@ -23,7 +23,7 @@ function Unlock() {
       .then((r) => r.json())
       .then((d) => {
         if (!d.device) router.replace(`/login?next=${encodeURIComponent(next)}`);
-        else if (!d.hasPattern) router.replace(`/login?next=${encodeURIComponent(next)}`);
+        else if (!d.hasPattern) router.replace(`/login?password=1&pattern=none&next=${encodeURIComponent(next)}`); // signed up, never drew one
         else setInfo(d);
       })
       .catch(() => setMsg("Can't reach the server."));
@@ -77,7 +77,7 @@ function Unlock() {
         <p className="mt-4 h-5 text-sm font-semibold" style={{ color: state === "bad" ? "#ff4d5e" : "var(--color-mut)" }} aria-live="polite">
           {msg}
         </p>
-        <button className="btn btn-ghost btn-sm mt-6" onClick={() => router.push(`/login?next=${encodeURIComponent(next)}`)}>
+        <button className="btn btn-ghost btn-sm mt-6" onClick={() => router.push(`/login?password=1&next=${encodeURIComponent(next)}`)}>
           Use password instead
         </button>
       </div>

@@ -23,12 +23,16 @@ function Login() {
   const [step, setStep] = useState<"creds" | "draw" | "confirm">("creds");
   const [first, setFirst] = useState<number[] | null>(null);
   const [pad, setPad] = useState<PadState>("idle");
-  const [checking, setChecking] = useState(true);
+  // Came here on purpose — an invite, or "use password". Don't send them back to the pattern.
+  const meant = !!params.get("invite") || params.get("password") === "1";
+  const [checking, setChecking] = useState(!meant);
+  const [known, setKnown] = useState(false);
 
   // If iOS dropped the cookie but this page still has its backup of the device
   // key, put it back and go to the pattern instead of asking for the password.
   useEffect(() => {
     const key = localStorage.getItem("lane_device");
+    if (meant) return setKnown(!!key && params.get("pattern") !== "none");
     if (!key) return setChecking(false);
     fetch("/api/auth/unlock", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ device: key }) })
       .then((r) => {
@@ -39,7 +43,7 @@ function Login() {
         }
       })
       .catch(() => setChecking(false));
-  }, [router, next]);
+  }, [router, next, meant, params]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -140,6 +144,11 @@ function Login() {
             <button type="button" className="btn btn-ghost btn-sm w-full" onClick={() => (setErr(""), setMode(mode === "signin" ? "signup" : "signin"))}>
               {mode === "signin" ? "Got an invite code? Make an account" : "Have an account? Sign in"}
             </button>
+            {known && (
+              <button type="button" className="btn btn-ghost btn-sm w-full" onClick={() => router.push(`/unlock?next=${encodeURIComponent(next)}`)}>
+                Back to my pattern
+              </button>
+            )}
           </form>
         ) : (
           <div className="rise mt-8 flex flex-col items-center text-center">
