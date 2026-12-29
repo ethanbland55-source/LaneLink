@@ -4,10 +4,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { IconCheck, IconChevron, IconClose } from "./icons";
+import { InstallSteps, phoneToInstallOn, useInstall } from "./install";
 import type { Today } from "@/lib/lane";
 
 type Guide = NonNullable<Today["guide"]>;
-type Stop = { at: string | null; title: string; text: string; c: [string, string] };
+type Stop = { at: string | null; title: string; text: string; c: [string, string]; /** The home-screen steps go in this one. */ install?: boolean };
 
 const EMBER: [string, string] = ["#ff9a3c", "#ff5e62"], LANE: [string, string] = ["#2ee6d6", "#2f8bff"], VOLT: [string, string] = ["#d9ff3a", "#3dff8f"], ICE: [string, string] = ["#e9edf5", "#9aa6ff"];
 const STOPS: Stop[] = [
@@ -21,18 +22,23 @@ const STOPS: Stop[] = [
   { at: '.corner a[href="/me"]', title: "You", text: "Your details and settings. You can watch this again from there.", c: ICE },
 ];
 
+const INSTALL: Stop = { at: null, title: "Make it an app", text: "Put Lane on your home screen and it opens full screen, like any other app.", c: LANE, install: true };
+
 const PAD = 8;
 type Box = { x: number; y: number; w: number; h: number; r: number };
 
 /** A light that moves round the real screen, one thing at a time. */
 export function Tour({ onDone }: { onDone: () => void }) {
+  // Only on a phone, and only until it's been done.
+  const [phone] = useState(phoneToInstallOn);
+  const [stops] = useState(() => (phone ? [INSTALL, ...STOPS] : STOPS));
+  const { ready, install } = useInstall();
   const [i, setI] = useState(0);
   const [box, setBox] = useState<Box | null>(null);
   const [cardH, setCardH] = useState(220);
   const card = useRef<HTMLDivElement>(null);
-  const go = useRef<HTMLButtonElement>(null);
-  const stop = STOPS[i];
-  const last = i === STOPS.length - 1;
+  const stop = stops[i];
+  const last = i === stops.length - 1;
 
   const measure = useCallback(() => {
     const el = stop.at ? document.querySelector<HTMLElement>(stop.at) : null;
@@ -48,7 +54,7 @@ export function Tour({ onDone }: { onDone: () => void }) {
     const el = stop.at ? document.querySelector<HTMLElement>(stop.at) : null;
     if (el && !el.closest(".dock, .corner")) window.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + window.scrollY - 110), behavior: "instant" });
     measure();
-    go.current?.focus({ preventScroll: true });
+    card.current?.focus({ preventScroll: true });
     const again = setTimeout(measure, 350); // the page's own entrance animations
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, { passive: true });
@@ -61,17 +67,17 @@ export function Tour({ onDone }: { onDone: () => void }) {
 
   useLayoutEffect(() => {
     if (card.current) setCardH(card.current.offsetHeight);
-  }, [i]);
+  }, [i, ready]);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key === "Escape") onDone();
-      if (e.key === "ArrowRight") setI((x) => Math.min(STOPS.length - 1, x + 1));
+      if (e.key === "ArrowRight") setI((x) => Math.min(stops.length - 1, x + 1));
       if (e.key === "ArrowLeft") setI((x) => Math.max(0, x - 1));
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [onDone]);
+  }, [onDone, stops.length]);
 
   if (typeof document === "undefined") return null;
   const vh = window.innerHeight;
@@ -83,19 +89,20 @@ export function Tour({ onDone }: { onDone: () => void }) {
         className="tour-light absolute"
         style={box ? { left: box.x, top: box.y, width: box.w, height: box.h, borderRadius: box.r } : { left: "50%", top: "50%", width: 0, height: 0, borderRadius: 40, borderColor: "transparent" }}
       />
-      <div ref={card} className="tour-card absolute left-1/2 w-[min(350px,calc(100vw-32px))] -translate-x-1/2" style={{ top }}>
+      <div ref={card} tabIndex={-1} className="tour-card outline-none absolute left-1/2 w-[min(350px,calc(100vw-32px))] -translate-x-1/2" style={{ top }}>
         <div className="glass overflow-hidden rounded-[26px] p-5" style={{ background: "rgba(16,19,25,.96)", borderColor: "color-mix(in oklab, var(--a1) 40%, transparent)", boxShadow: "0 30px 80px -20px color-mix(in oklab, var(--a1) 45%, transparent)" }}>
           <div className="flex gap-1" aria-hidden>
-            {STOPS.map((_, k) => (
+            {stops.map((_, k) => (
               <span key={k} className="h-1 flex-1 rounded-full transition-colors duration-500" style={{ background: k <= i ? "linear-gradient(90deg,var(--a1),var(--a2))" : "rgba(255,255,255,.1)" }} />
             ))}
           </div>
           <div key={i} className="rise mt-4" aria-live="polite">
             <div className="display grad-text text-[1.75rem] leading-tight">{stop.title}</div>
             <p className="mt-2 text-[0.95rem] text-[var(--color-mut)]">{stop.text}</p>
+            {stop.install && phone && !ready && <InstallSteps phone={phone} />}
           </div>
           <div className="mt-5 flex items-center gap-2">
-            {!last && (
+            {!last && !(stop.install && ready) && (
               <button className="btn btn-ghost -ml-2" onClick={onDone}>
                 Skip
               </button>
@@ -106,9 +113,20 @@ export function Tour({ onDone }: { onDone: () => void }) {
                 <IconChevron dir="left" size={18} />
               </button>
             )}
-            <button ref={go} className="btn btn-hot min-w-[7rem]" onClick={() => (last ? onDone() : setI(i + 1))}>
-              {i === 0 ? "Show me" : last ? "Let's go" : "Next"}
-            </button>
+            {stop.install && ready ? (
+              <>
+                <button className="btn" onClick={() => setI(i + 1)}>
+                  Not now
+                </button>
+                <button className="btn btn-hot min-w-[7rem]" onClick={async () => (await install()) && setI((x) => x + 1)}>
+                  Install
+                </button>
+              </>
+            ) : (
+              <button className="btn btn-hot min-w-[7rem]" onClick={() => (last ? onDone() : setI(i + 1))}>
+                {stop.install ? "Next" : stop === STOPS[0] ? "Show me" : last ? "Let's go" : "Next"}
+              </button>
+            )}
           </div>
         </div>
       </div>
