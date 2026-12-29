@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { ensureSchema, sql } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { buildToday, readDayRow, skeleton, todayKey, type StoredSession } from "@/lib/lane";
+import { isOwner } from "@/lib/owner";
+import { EXTRA } from "@/lib/topup";
 import { DAY_KINDS, ALL_SLOTS, type DayKind } from "@/lib/day";
 
 export const dynamic = "force-dynamic";
@@ -95,13 +97,33 @@ export async function PUT(req: Request) {
   for (const slot of Object.keys(b.choices ?? {})) {
     await sql`update day_plans set eaten = eaten - ${slot}::text - ${slot + "#1"}::text where user_id = ${who.id} and day = ${day}`;
   }
+  // The added meal was sized for the old day; if it hasn't been eaten, a new kind of day starts without it.
+  if (kind !== cur.kind) {
+    await sql`update day_plans set eaten = eaten - ${EXTRA}::text, times = times - ${EXTRA}::text
+               where user_id = ${who.id} and day = ${day} and eaten->${EXTRA}::text->>'held' = 'true'`;
+  }
+  // Another of his meals on top, sized to what's missing. The grams then stay put, like a ticked meal's.
+  if ("extra" in b && isOwner(who.id)) {
+    const m = b.extra == null ? null : (await buildToday(who.id, day)).topUp?.meals.find((x) => x.recipeId === Number(b.extra));
+    if (b.extra == null) {
+      await sql`update day_plans set eaten = eaten - ${EXTRA}::text, times = times - ${EXTRA}::text where user_id = ${who.id} and day = ${day}`;
+    } else if (m) {
+      const had = { [EXTRA]: { at: null, held: true, recipeId: m.recipeId, name: m.name, items: m.items.map((i) => ({ foodId: i.foodId, grams: i.grams })) } };
+      await sql`update day_plans set eaten = eaten || ${JSON.stringify(had)}::jsonb, times = times - ${EXTRA}::text where user_id = ${who.id} and day = ${day}`;
+    }
+  }
   // Ticked: keep the meal exactly as shown. Each tick touches only its own key.
   if (b.eaten && typeof b.eaten.key === "string") {
     const key: string = b.eaten.key;
     if (!b.eaten.on) {
       // The time goes too if the tick put it there.
       const auto = !!times[key] && times[key] === cur.eaten[key]?.at;
-      await sql`update day_plans set eaten = eaten - ${key}::text, times = case when ${auto}::boolean then times - ${key}::text else times end
+      // An added meal stays on the day when it's unticked: only the tick comes off.
+      if (key === EXTRA && cur.eaten[key]) {
+        const back = { [key]: { ...cur.eaten[key], at: null, held: true } };
+        await sql`update day_plans set eaten = eaten || ${JSON.stringify(back)}::jsonb, times = case when ${auto}::boolean then times - ${key}::text else times end
+                   where user_id = ${who.id} and day = ${day}`;
+      } else await sql`update day_plans set eaten = eaten - ${key}::text, times = case when ${auto}::boolean then times - ${key}::text else times end
                  where user_id = ${who.id} and day = ${day}`;
     } else {
       const s = (await buildToday(who.id, day)).plan?.slots.find((x) => x.key === key);

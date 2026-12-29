@@ -17,6 +17,8 @@ export type Change = {
   choices?: Record<string, number | null>;
   times?: Record<string, string | null>;
   treat?: unknown;
+  /** Another meal on top, by recipe; null takes it off. */
+  extra?: number | null;
   eaten?: { key: string; on: boolean; at?: string | null };
 };
 type Entry = { day: string; body: Change };

@@ -13,6 +13,7 @@ import { swimDay, type Meet, type SwimDay } from "./season";
 import { gymDay, nextSession, type GymDay, type SessionId, type WeekOverride } from "./gymplan";
 import { customDay, storedPlan, storedTaper, type GymPlan, type GymTaper } from "./gymcustom";
 import { isOwner } from "./owner";
+import { topUp, type TopUp } from "./topup";
 import { parseSet } from "./swimset";
 import { addDays, weekdayOf } from "./dates";
 
@@ -325,6 +326,8 @@ export type Today = {
   focusChosen: Focus;
   lastWeighIn: string | null;
   growing: boolean;
+  /** The day is short: one of his own meals, sized to fill it. The owner's only. */
+  topUp: TopUp | null;
   /** What a new account still has to do. Null for the owner. */
   guide: { setup: boolean; tour: boolean; hidden: boolean; noGym: boolean; foods: number; mains: number; gym: boolean; kind: boolean } | null;
 };
@@ -469,6 +472,7 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
     focusChosen: p.focus,
     lastWeighIn: entries.length ? entries[entries.length - 1].day : null,
     growing: young,
+    topUp: own && plan ? topUp(plan, recipes, foods) : null,
     guide: own
       ? null
       : {

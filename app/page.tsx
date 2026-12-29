@@ -10,6 +10,7 @@ import { Sheet } from "./ui/sheet";
 import { GetStarted, Tour } from "./ui/tour";
 import { IconCheck, IconChevron, IconEye, IconGym, IconMoon, IconClose, IconPill, IconScale, IconSwim, IconTreat, IconTrophy } from "./ui/icons";
 import type { Today } from "@/lib/lane";
+import type { TopUp, TopUpMeal } from "@/lib/topup";
 import type { DayKind, Focus, PlannedSlot, Slot } from "@/lib/day";
 import { DAY_KINDS, FOCUS } from "@/lib/day";
 
@@ -53,7 +54,7 @@ export default function Fuel() {
   const [lib, setLib] = useState<Lib | null>(null);
   const [err, setErr] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [sheet, setSheet] = useState<null | "focus" | "treat" | "energy" | { swap: PlannedSlot }>(null);
+  const [sheet, setSheet] = useState<null | "focus" | "treat" | "energy" | "extra" | { swap: PlannedSlot }>(null);
   const [pickKind, setPickKind] = useState(false);
   const router = useRouter();
 
@@ -167,6 +168,7 @@ export default function Fuel() {
   }
 
   const plan = t.plan;
+  const offer = t.topUp && t.topUp.added == null && t.day >= today ? t.topUp : null;
   const rel = t.day === today ? "Today" : t.day === addDaysClient(today, 1) ? "Tomorrow" : t.day === addDaysClient(today, -1) ? "Yesterday" : null;
   const kind = DAY_KINDS.find((k) => k.id === t.row.kind)!;
 
@@ -302,7 +304,7 @@ export default function Fuel() {
             </span>
             <IconChevron size={16} className="text-[var(--color-mut)]" />
           </button>
-          {plan.notes.map((n) => (
+          {plan.notes.filter((n) => !(offer && / kcal short/.test(n))).map((n) => (
             <p key={n} className="mt-2 text-[0.78rem] text-[var(--color-warn)]">
               {n}
             </p>
@@ -318,6 +320,8 @@ export default function Fuel() {
         </section>
       )}
 
+      {offer && <TopUpCard t={offer} busy={busy} onAdd={(id) => put({ extra: id })} onOther={() => setSheet("extra")} />}
+
       {/* ---- Timeline -------------------------------------------------------- */}
       {plan && (
         <section className="relative space-y-3">
@@ -325,7 +329,7 @@ export default function Fuel() {
           <div className="absolute bottom-6 left-[19px] top-6 w-px bg-gradient-to-b from-transparent via-white/10 to-transparent" aria-hidden />
           {rows.map((r, i) =>
             r.type === "meal" ? (
-              <MealCard key={r.key} s={r.s} i={i} custom={!!(t.row.times as any)?.[r.s.key]} onEaten={t.day <= today ? (on) => change({ eaten: { key: r.s.key, on, at: on && t.day === today ? clockNow() : null } }) : null} onSwap={() => setSheet({ swap: r.s })} onTime={(v) => change({ times: { [r.s.key]: v } })} />
+              <MealCard key={r.key} s={r.s.key === "snack" ? { ...r.s, label: "Extra" } : r.s} i={i} custom={!!(t.row.times as any)?.[r.s.key]} onEaten={t.day <= today ? (on) => change({ eaten: { key: r.s.key, on, at: on && t.day === today ? clockNow() : null } }) : null} onSwap={() => setSheet(r.s.key === "snack" ? "extra" : { swap: r.s })} onTime={(v) => change({ times: { [r.s.key]: v } })} />
             ) : (
               <SessionRow key={r.key} type={r.type} at={r.at} t={t} i={i} />
             )
@@ -364,6 +368,40 @@ export default function Fuel() {
       <Sheet open={sheet === "energy"} onClose={() => setSheet(null)} title="How today's numbers were worked out">
         {plan && <EnergySheet t={t} />}
       </Sheet>
+      <Sheet open={sheet === "extra"} onClose={() => setSheet(null)} title="Extra meal">
+        <div className="space-y-2">
+          {t.topUp?.meals.map((m) => (
+            <button
+              key={m.recipeId}
+              disabled={busy}
+              className="press w-full rounded-2xl border p-3.5 text-left"
+              style={{ borderColor: m.recipeId === t.topUp?.added ? "color-mix(in oklab, var(--a1) 60%, transparent)" : "var(--color-line)" }}
+              onClick={async () => {
+                await put({ extra: m.recipeId });
+                setSheet(null);
+              }}
+            >
+              <span className="flex items-baseline justify-between gap-3">
+                <span className="truncate font-extrabold">{m.name}</span>
+                <span className="num shrink-0 text-[0.8rem] font-bold text-[var(--color-mut)]">{m.macros.kcal} kcal</span>
+              </span>
+              <span className="mt-0.5 block text-[0.75rem] text-[var(--color-mut)]">{portions(m)}</span>
+            </button>
+          ))}
+          {t.topUp?.added != null && (
+            <button
+              className="btn mt-2 w-full"
+              disabled={busy}
+              onClick={async () => {
+                await put({ extra: null });
+                setSheet(null);
+              }}
+            >
+              Take it off today
+            </button>
+          )}
+        </div>
+      </Sheet>
       <Sheet open={sheet === "treat"} onClose={() => setSheet(null)} title="Treat">
         <TreatSheet
           t={t}
@@ -390,6 +428,34 @@ export default function Fuel() {
 }
 
 /* -------------------------------------------------------------------- */
+
+const portions = (m: TopUpMeal) => m.items.map((i) => `${i.name} ${i.grams} g`).join(" · ");
+
+/** Short on the day: one of your meals, already sized. Nothing changes until it's added. */
+function TopUpCard({ t, busy, onAdd, onOther }: { t: TopUp; busy: boolean; onAdd: (id: number) => void; onOther: () => void }) {
+  const m = t.meals[0];
+  if (!m) return null;
+  return (
+    <section className="rise rise-2 panel-hot p-4">
+      <div className="eyebrow">{t.short} kcal short</div>
+      <div className="mt-1 text-lg font-extrabold wide">Add {m.name}?</div>
+      <p className="mt-1 text-[0.8rem] text-[var(--color-mut)]">{portions(m)}</p>
+      <div className="mt-3">
+        <MacroChips m={m.macros} compact />
+      </div>
+      <div className="mt-4 flex gap-2">
+        {t.meals.length > 1 && (
+          <button className="btn" disabled={busy} onClick={onOther}>
+            Other meals
+          </button>
+        )}
+        <button className="btn btn-hot flex-1" disabled={busy} onClick={() => onAdd(m.recipeId)}>
+          {busy ? "Adding…" : "Add"}
+        </button>
+      </div>
+    </section>
+  );
+}
 
 function MealCard({ s, i, custom, onEaten, onSwap, onTime }: { s: PlannedSlot; i: number; custom: boolean; onEaten: ((on: boolean) => void) | null; onSwap: () => void; onTime: (v: string | null) => void }) {
   const [open, setOpen] = useState(false);
