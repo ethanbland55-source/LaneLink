@@ -20,6 +20,9 @@ type Ex = {
   rest: RestWindow;
   cue: string;
   loaded: boolean;
+  /** Set by set, when the week was written by hand and they differ. */
+  targets?: { reps: number; kg: number | null; tag: string; part: number }[];
+  setsText: string | null;
   /** How much the + and − buttons move, on a plan of their own. */
   step?: number;
   suggest: { weightKg: number | null; why: string };
@@ -30,7 +33,7 @@ type State = {
   today: string;
   session: string;
   custom: boolean;
-  sessions: { id: string; name: string }[] | null;
+  sessions: { id: string; name: string }[];
   sessionName: string;
   mode: "build" | "taper" | "off";
   week: { label: string; strengthReps?: number; powerReps?: number; waveCycle?: number };
@@ -41,6 +44,8 @@ type State = {
 };
 
 const KIND_TAG: Record<Ex["kind"], string> = { strength: "Strength", power: "Power", plyo: "Power", core: "Core" };
+const setsOf = (e: Ex) => e.setsText ?? `${e.sets} × ${e.reps}`;
+const kgOf = (e: Ex) => (e.targets ? [...new Set(e.targets.flatMap((t) => (t.kg ? [t.kg] : [])))].join(" / ") : e.suggest.weightKg);
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 export default function Gym() {
@@ -82,7 +87,12 @@ export default function Gym() {
         </section>
       ) : s.mode === "off" ? (
         <section className="rise rise-1 panel-hot p-5">
-          <div className="text-lg font-extrabold wide">{s.custom ? "No gym today" : "No gym — meet week"}</div>
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-lg font-extrabold wide">No gym today</div>
+            <Link href="/gym/plan" className="btn btn-sm shrink-0">
+              Edit plan
+            </Link>
+          </div>
         </section>
       ) : (
         <section className="rise rise-1 panel-hot overflow-hidden p-5">
@@ -94,16 +104,13 @@ export default function Gym() {
                 <span className={s.custom ? "display grad-text break-words text-[2.2rem] leading-tight" : "text-lg font-extrabold wide"}>{s.sessionName}</span>
               </div>
             </div>
-            {s.mode === "taper" && !s.custom && <span className="chip" data-on="true">Taper · 2×3 @80%</span>}
-            {s.custom && (
-              <Link href="/gym/plan" data-tour="gym-edit" className="btn btn-sm shrink-0">
-                Edit plan
-              </Link>
-            )}
+            <Link href="/gym/plan" data-tour="gym-edit" className="btn btn-sm shrink-0">
+              Edit plan
+            </Link>
           </div>
 
           <div data-tour="gym-pick" className="mt-3 flex flex-wrap gap-1.5">
-            {(s.sessions ?? ["S1", "S2", "S3"].map((id) => ({ id, name: id }))).map(({ id: x, name }) => (
+            {s.sessions.map(({ id: x, name }) => (
               <button
                 key={x}
                 className="chip"
@@ -129,10 +136,10 @@ export default function Gym() {
                 </span>
                 <span className="num shrink-0 text-right">
                   <span className="block text-sm font-extrabold">
-                    {e.sets} × {e.reps}
+                    {setsOf(e)}
                     {e.perSide ? "/side" : ""}
                   </span>
-                  {e.suggest.weightKg != null && <span className="text-[0.75rem] font-bold" style={{ color: "var(--a1)" }}>{e.suggest.weightKg} kg</span>}
+                  {kgOf(e) ? <span className="text-[0.75rem] font-bold" style={{ color: "var(--a1)" }}>{kgOf(e)} kg</span> : null}
                 </span>
               </li>
             ))}
@@ -223,9 +230,9 @@ function Workout({ s, post, busy, failed }: { s: State; post: (b: any) => Promis
       sets: e.sets,
       workoutFrac: (done + (got ? 1 : 0)) / Math.max(1, total),
       reps: d?.reps,
-      target: e.reps,
+      target: e.targets?.[setNo - 1]?.reps ?? e.reps,
       weightKg: d?.weightKg ?? null,
-      suggestKg: e.suggest.weightKg,
+      suggestKg: e.targets ? e.targets[setNo - 1]?.kg : e.suggest.weightKg,
     });
   }
 
@@ -329,7 +336,7 @@ function ExerciseCard({ e, i, onLog, onUnlog }: { e: Ex; i: number; onLog: (e: E
         <div className="min-w-0">
           <div className="text-[1.05rem] font-extrabold wide">{e.name}</div>
           <div className="text-[0.72rem] font-bold text-[var(--color-mut)]">
-            {e.sets} × {e.reps}
+            {setsOf(e)}
             {e.perSide ? " per side" : ""}
             {e.holdSec ? ` · hold ${e.holdSec[0]}–${e.holdSec[1]} s` : ""} · rest {fmt(e.rest.min)}–{fmt(e.rest.max)}
           </div>
@@ -363,7 +370,7 @@ function Stepper({ value, onChange, step, unit, w = "w-full" }: { value: string;
         −
       </button>
       <input
-        className={`num w-0 min-w-0 flex-1 bg-transparent text-center font-extrabold outline-none ${value.length > 3 ? "text-[0.9rem] tracking-tight" : "text-[1.15rem]"}`}
+        className={`num w-0 min-w-0 flex-1 bg-transparent text-center font-extrabold outline-none ${value.length > 4 ? "text-[0.76rem] tracking-tight" : value.length > 3 ? "text-[0.9rem] tracking-tight" : value.length > 2 ? "text-[1rem] tracking-tight" : "text-[1.15rem]"}`}
         inputMode="decimal"
         value={value}
         onChange={(ev) => onChange(ev.target.value.replace(/[^\d.]/g, ""))}
@@ -381,13 +388,16 @@ function SetRow({ e, n, onLog, onUnlog }: { e: Ex; n: number; onLog: (e: Ex, n: 
   const done = e.done.find((d) => d.setNo === n);
   const prev = e.last?.sets.find((d) => d.setNo === n) ?? e.last?.sets[e.last.sets.length - 1];
   const prevDone = e.done[e.done.length - 1];
-  const startW = done?.weightKg ?? prevDone?.weightKg ?? e.suggest.weightKg ?? prev?.weightKg ?? null;
+  const target = e.targets?.[n - 1];
+  // What you just used carries on, unless this set is meant to be a different weight.
+  const follow = !target || e.targets![(prevDone?.setNo ?? 0) - 1]?.part === target.part;
+  const startW = done ? done.weightKg : (follow ? prevDone?.weightKg : null) ?? (target ? target.kg : e.suggest.weightKg ?? prev?.weightKg ?? null);
   const [w, setW] = useState(startW != null ? String(startW) : "");
-  const [r, setR] = useState(String(done?.reps ?? e.reps));
+  const [r, setR] = useState(String(done?.reps ?? target?.reps ?? e.reps));
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!done && prevDone?.weightKg != null) setW(String(prevDone.weightKg));
+    if (!done && follow && prevDone?.weightKg != null) setW(String(prevDone.weightKg));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prevDone?.weightKg]);
 
@@ -412,10 +422,11 @@ function SetRow({ e, n, onLog, onUnlog }: { e: Ex; n: number; onLog: (e: Ex, n: 
           <IconCheck size={22} />
         </button>
       </div>
-      {prev && (
+      {(prev || target?.tag) && (
         <div className="num ml-[2.1rem] mt-0.5 text-[0.7rem] font-semibold text-white/30">
-          last: {prev.weightKg != null ? `${prev.weightKg} kg × ` : ""}
-          {prev.reps}
+          {target?.tag && <span style={{ color: "var(--a1)" }}>{target.tag}</span>}
+          {target?.tag && prev ? " · " : ""}
+          {prev ? `last: ${prev.weightKg != null ? `${prev.weightKg} kg × ` : ""}${prev.reps}` : ""}
         </div>
       )}
     </div>

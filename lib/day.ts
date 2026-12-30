@@ -63,7 +63,7 @@ export function kindDef(k: DayKind) {
 
 export type Session =
   | { type: "swim"; slot: "am" | "pm"; at: string | null; minutes: number | null; metres: number | null; load: number | null; zoneMetres?: Partial<Record<1 | 2 | 3 | 4 | 5, number>> | null; logged: boolean }
-  | { type: "gym"; at: string | null; minutes: number | null; session: string | null; logged: boolean };
+  | { type: "gym"; /** Set by the timetable. Otherwise it goes in the afternoon. */ slot?: "am" | "pm"; at: string | null; minutes: number | null; session: string | null; logged: boolean };
 
 export type Food = {
   id: number;
@@ -434,7 +434,7 @@ export function slotsFor(sessions: Session[], available: Set<Slot>): { slot: Slo
     { slot: "dinner", at: null, order: 19 * 60 },
   ];
   for (const s of sessions) {
-    const start = hm(s.at) ?? (s.type === "swim" ? (s.slot === "am" ? 6 * 60 : 17 * 60) : 16 * 60);
+    const start = hm(s.at) ?? (s.type === "swim" ? (s.slot === "am" ? 6 * 60 : 17 * 60) : s.slot === "am" ? 9 * 60 + 30 : 16 * 60);
     const dur = s.minutes ?? (s.type === "swim" ? DEFAULT_SWIM.minutes : DEFAULT_GYM.minutes);
     if (s.type === "swim") {
       if (available.has("pre_swim")) out.push({ slot: "pre_swim", at: s.at ? fmt(start - 60) : null, order: start - 60 });

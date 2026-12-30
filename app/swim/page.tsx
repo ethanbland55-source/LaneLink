@@ -17,6 +17,7 @@ type Data = {
   weightKg: number;
   phase: SwimDay;
   swims: SwimRow[];
+  planned: Record<string, { half: "am" | "pm"; label: string }[]>;
   compliance: { day: string; phase: string; target: number | null; actual: number; status: string }[];
   weeks: { weekStart: string; target: number | null; actual: number; status: string }[];
 };
@@ -60,7 +61,7 @@ export default function Swim() {
         eyebrow={d.phase.phase === "build" ? fmtDay(day, { weekday: "long", day: "numeric", month: "short" }) : d.phase.label}
         title="Swim"
         right={
-          <button data-tour="swim-add" className="btn btn-hot btn-icon mb-1" aria-label="Add a set" onClick={() => setEdit({ day, slot: new Date().getHours() < 12 ? "am" : "pm", raw: "" })}>
+          <button data-tour="swim-add" className="btn btn-hot btn-icon mb-1 shrink-0 max-[350px]:-ml-5 max-[350px]:mb-0" aria-label="Add a set" onClick={() => setEdit({ day, slot: new Date().getHours() < 12 ? "am" : "pm", raw: "" })}>
             <IconPlus />
           </button>
         }
@@ -115,11 +116,16 @@ export default function Swim() {
       )}
 
       {onDay.length === 0 ? (
-        <button className="rise rise-2 panel press flex w-full flex-col items-center gap-2 py-10" onClick={() => setEdit({ day, slot: "pm", raw: "" })}>
+        <button className="rise rise-2 panel press flex w-full flex-col items-center gap-2 py-10" onClick={() => setEdit({ day, slot: d.planned[day]?.[0]?.half ?? "pm", raw: "" })}>
           <span className="grid h-12 w-12 place-items-center rounded-full" style={{ background: "linear-gradient(120deg,var(--a1),var(--a2))", color: "var(--a-ink)" }}>
             <IconPlus />
           </span>
           <span className="font-extrabold">Add {day === d.today ? "today's" : "this day's"} set</span>
+          {(d.planned[day] ?? []).filter((x) => x.label).map((x, i) => (
+            <span key={i} className="px-4 text-center text-sm font-bold" style={{ color: "var(--a1)" }}>
+              {x.half === "am" ? "AM" : "PM"} · {x.label}
+            </span>
+          ))}
           <span className="text-[0.78rem] text-[var(--color-mut)]">Type it or take a photo of the board</span>
         </button>
       ) : (

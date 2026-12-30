@@ -1,20 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { Hero, Segmented, Waiting } from "../../ui/bits";
 import { Sheet } from "../../ui/sheet";
 import { IconChevron, IconPlus, IconTrash } from "../../ui/icons";
 import { getJson } from "../../ui/net";
+import { trackOn, type GymTaper } from "@/lib/gymcustom";
+import { TaperCard } from "../../ui/taper";
+import type { Track } from "@/lib/gymweek";
 
 type Num = number | string | null;
 type Step = { reps: Num; pct: Num };
 type Cycle = { type: "same" } | { type: "cycle"; weeks: Step[]; now?: number; anchor?: string } | { type: "build"; weeksEach: Num; steps: Step[] };
 type Kind = "strength" | "power" | "plyo" | "core";
-type Ex = { id?: string; name: string; kind: Kind; sets: Num; reps: Num; perSide: boolean; bodyweight: boolean; startKg: Num; stepKg: Num };
-type Sess = { id?: string; name: string; cycle: Cycle; exercises: Ex[] };
-type Taper = { on: boolean; from: Num; stop: Num; sets: Num; reps: Num; pct: Num };
-type Data = { builtIn: boolean; sessions: Sess[]; taper: Taper };
+type Ex = { id?: string; name: string; kind: Kind; sets: Num; reps: Num; perSide: boolean; bodyweight: boolean; startKg: Num; stepKg: Num; oneRm?: Num; coreReps?: number[]; holdSec?: number[] | null };
+type Sess = { id?: string; name: string; cycle: Cycle; exercises: Ex[]; track?: Track; trackFrom?: string };
+type Data = { own: boolean; maxes: Record<string, number>; sessions: Sess[]; taper: GymTaper; meet: { name: string; start: string } | null };
 
 const ex = (name: string, o: Partial<Ex> = {}): Ex => ({ name, kind: "strength", sets: 3, reps: 8, perSide: false, bodyweight: false, startKg: null, stepKg: 2.5, ...o });
 const body = (name: string, o: Partial<Ex> = {}) => ex(name, { bodyweight: true, ...o });
@@ -57,11 +58,11 @@ const KINDS: { value: Kind; label: string }[] = [
   { value: "core", label: "Core" },
 ];
 
+const trackOf = (s: Sess): Track => s.track ?? trackOn({ ...s, exercises: s.exercises as any }, "");
 const cycleText = (c: Cycle) =>
   c.type === "same" ? "Same every week" : c.type === "cycle" ? `${c.weeks.map((w) => w.reps).join(", ")} reps · week ${c.now ?? 1} of ${c.weeks.length}` : `${c.steps.map((w) => w.reps).join(", ")} reps, building to a meet`;
 
 export default function GymPlanPage() {
-  const router = useRouter();
   const [d, setD] = useState<Data | null>(null);
   const [failed, setFailed] = useState(false);
   const [edit, setEdit] = useState<{ i: number; s: Sess } | null>(null);
@@ -70,12 +71,11 @@ export default function GymPlanPage() {
 
   const load = () => {
     setFailed(false);
-    getJson<Data>("/api/gym/plan").then((x) => (x.builtIn ? router.replace("/gym") : setD(x))).catch(() => setFailed(true));
+    getJson<Data>("/api/gym/plan").then(setD).catch(() => setFailed(true));
   };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(load, []);
 
-  async function save(b: { sessions?: Sess[]; taper?: Taper }): Promise<string | null> {
+  async function save(b: { sessions?: Sess[]; taper?: GymTaper }): Promise<string | null> {
     setBusy(true);
     try {
       const r = await fetch("/api/gym/plan", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
@@ -129,7 +129,7 @@ export default function GymPlanPage() {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-base font-extrabold wide">{s.name}</span>
                   <span className="block truncate text-[0.78rem] text-[var(--color-mut)]">
-                    {s.exercises.length} exercise{s.exercises.length === 1 ? "" : "s"} · {cycleText(s.cycle)}
+                    {s.exercises.length} exercise{s.exercises.length === 1 ? "" : "s"} · {d.own ? `${trackOf(s) === "strength" ? "Strength" : "Power"} reps` : cycleText(s.cycle)}
                   </span>
                 </span>
               </button>
@@ -147,12 +147,14 @@ export default function GymPlanPage() {
       )}
       {err && !edit && <p className="text-center text-sm font-bold text-[var(--color-bad)]">{err}</p>}
 
-      <TaperCard key={JSON.stringify(d.taper)} t={d.taper} busy={busy} onSave={(taper) => save({ taper })} />
+      <TaperCard t={d.taper} meet={d.meet} tracks={(["strength", "power"] as Track[]).filter((t) => d.sessions.some((s) => trackOf(s) === t))} onSave={(taper) => save({ taper })} />
 
       <Sheet open={!!edit} onClose={() => setEdit(null)} title={edit?.s.id ? "Edit session" : "New session"} wide>
         {edit && (
           <SessionForm
             s={edit.s}
+            own={d.own}
+            maxes={d.maxes}
             err={err}
             busy={busy}
             onSave={async (s) => (await put(edit.i < d.sessions.length ? d.sessions.map((x, j) => (j === edit.i ? s : x)) : [...d.sessions, s])) && setEdit(null)}
@@ -166,13 +168,14 @@ export default function GymPlanPage() {
 
 /* ------------------------------------------------------------------ */
 
-function SessionForm({ s: init, err, busy, onSave, onDelete }: { s: Sess; err: string; busy: boolean; onSave: (s: Sess) => void; onDelete?: () => void }) {
+function SessionForm({ s: init, own, maxes, err, busy, onSave, onDelete }: { s: Sess; /** His reps come from the calendar, so there's no cycle to set. */ own: boolean; maxes: Record<string, number>; err: string; busy: boolean; onSave: (s: Sess) => void; onDelete?: () => void }) {
   const [s, setS] = useState(init);
   const [open, setOpen] = useState<number | null>(null);
   const [sure, setSure] = useState(false);
   const [added, setAdded] = useState("");
   const setEx = (i: number, e: Partial<Ex>) => setS((x) => ({ ...x, exercises: x.exercises.map((y, j) => (j === i ? { ...y, ...e } : y)) }));
-  const cycling = s.cycle.type !== "same";
+  const cycling = own || s.cycle.type !== "same";
+  const blank = own ? "week" : "cycle";
 
   function setType(type: Cycle["type"]) {
     if (type === s.cycle.type) return;
@@ -196,7 +199,7 @@ function SessionForm({ s: init, err, busy, onSave, onDelete }: { s: Sess; err: s
     <div className="space-y-5">
       <input className="field" placeholder="Session name, like Upper body" aria-label="Session name" value={s.name} onChange={(e) => setS({ ...s, name: e.target.value })} />
 
-      <div>
+      {!own && <div>
         <div className="eyebrow mb-2">Reps from week to week</div>
         <Segmented options={[{ value: "same", label: "Same" }, { value: "cycle", label: "Cycle" }, { value: "build", label: "To a meet" }]} value={s.cycle.type} onChange={setType} />
         <p className="mt-2 text-[0.78rem] text-[var(--color-mut)]">
@@ -219,6 +222,11 @@ function SessionForm({ s: init, err, busy, onSave, onDelete }: { s: Sess; err: s
             </div>
           </>
         )}
+      </div>}
+
+      <div>
+        <div className="eyebrow mb-2">On the calendar, counts as</div>
+        <Segmented options={[{ value: "strength", label: "Strength" }, { value: "power", label: "Power" }]} value={trackOf(s)} onChange={(track: Track) => setS({ ...s, track, trackFrom: undefined })} />
       </div>
 
       <div>
@@ -230,7 +238,7 @@ function SessionForm({ s: init, err, busy, onSave, onDelete }: { s: Sess; err: s
                 <button className="flex min-w-0 flex-1 items-center gap-2 p-3 text-left" aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}>
                   <span className="min-w-0 flex-1 truncate font-bold">{e.name || "No name"}</span>
                   <span className="num shrink-0 text-[0.8rem] font-bold text-[var(--color-mut)]">
-                    {e.sets || "?"} × {e.reps ?? "cycle"}
+                    {e.sets || "?"} × {e.reps ?? blank}
                     {e.startKg ? ` · ${e.startKg} kg` : ""}
                   </span>
                   <IconChevron dir={open === i ? "up" : "down"} size={14} className="shrink-0 text-[var(--color-mut)]" />
@@ -242,9 +250,12 @@ function SessionForm({ s: init, err, busy, onSave, onDelete }: { s: Sess; err: s
                   <Segmented options={KINDS} value={e.kind} onChange={(kind) => setEx(i, { kind })} />
                   <div className="grid grid-cols-2 gap-2">
                     <NumField label="Sets" value={e.sets} onChange={(sets) => setEx(i, { sets })} />
-                    <NumField label={cycling ? "Reps (blank = cycle)" : "Reps"} value={e.reps} placeholder={cycling ? "Cycle" : ""} onChange={(reps) => setEx(i, { reps })} />
+                    <NumField label={cycling ? `Reps (blank = ${blank})` : "Reps"} value={e.reps} placeholder={cycling ? (own ? "Week" : "Cycle") : ""} onChange={(reps) => setEx(i, { reps })} />
                     <NumField label={e.bodyweight ? "Added weight (kg)" : "Starting weight (kg)"} decimal value={e.startKg} onChange={(startKg) => setEx(i, { startKg })} />
                     <NumField label="Goes up by (kg)" decimal value={e.stepKg} onChange={(stepKg) => setEx(i, { stepKg })} />
+                    {e.kind !== "core" && (
+                      <NumField label="One-rep max (kg)" decimal value={e.oneRm ?? null} placeholder={e.id && maxes[e.id] ? `About ${maxes[e.id]}` : "Worked out"} onChange={(oneRm) => setEx(i, { oneRm })} />
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button className="chip" data-on={e.bodyweight} aria-pressed={e.bodyweight} onClick={() => setEx(i, { bodyweight: !e.bodyweight })}>Bodyweight</button>
@@ -340,52 +351,5 @@ function NumField({ label, value, onChange, decimal, placeholder }: { label: str
       <span className="mb-1 block">{label}</span>
       <input className="field num" inputMode={decimal ? "decimal" : "numeric"} placeholder={placeholder} value={value ?? ""} onChange={(e) => onChange(digits(e.target.value, decimal) || null)} />
     </label>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-
-function TaperCard({ t: init, busy, onSave }: { t: Taper; busy: boolean; onSave: (t: Taper) => Promise<string | null> }) {
-  const [t, setT] = useState(init);
-  const [err, setErr] = useState("");
-  const changed = JSON.stringify(t) !== JSON.stringify(init);
-  const save = async (x: Taper) => setErr((await onSave(x)) ?? "");
-  return (
-    <section data-tour="plan-taper" className="rise rise-2 panel space-y-4 p-4">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <div className="text-base font-extrabold wide">Ease off before a meet</div>
-          <div className="text-[0.78rem] text-[var(--color-mut)]">{t.on ? "For meets you mark as A, or full send." : "Gym carries on as normal up to the meet."}</div>
-        </div>
-        <button
-          role="switch"
-          aria-checked={t.on}
-          aria-label="Ease off before a meet"
-          disabled={busy}
-          onClick={() => (setT({ ...t, on: !t.on }), save({ ...init, on: !t.on }))}
-          className="relative h-8 w-14 shrink-0 rounded-full transition"
-          style={{ background: t.on ? "linear-gradient(100deg,var(--a1),var(--a2))" : "rgba(255,255,255,.12)" }}
-        >
-          <span className="absolute top-1 h-6 w-6 rounded-full bg-white transition-all" style={{ left: t.on ? 28 : 4 }} />
-        </button>
-      </div>
-      {t.on && (
-        <>
-          <div className="grid grid-cols-2 gap-3">
-            <NumField label="Start, days before" value={t.from} onChange={(from) => setT({ ...t, from })} />
-            <NumField label="Stop gym, days before" value={t.stop} onChange={(stop) => setT({ ...t, stop: stop ?? 0 })} />
-            <NumField label="Sets" value={t.sets} onChange={(sets) => setT({ ...t, sets })} />
-            <NumField label="Weight (%)" value={t.pct} onChange={(pct) => setT({ ...t, pct })} />
-            <NumField label="Reps (blank = normal)" placeholder="Normal" value={t.reps} onChange={(reps) => setT({ ...t, reps })} />
-          </div>
-          {err && <p className="text-sm font-semibold text-[var(--color-bad)]" role="alert">{err}</p>}
-          {changed && (
-            <button className="btn btn-hot w-full" disabled={busy} onClick={() => save(t)}>
-              Save
-            </button>
-          )}
-        </>
-      )}
-    </section>
   );
 }

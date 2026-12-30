@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { ensureSchema, sql } from "@/lib/db";
 import { requireUser } from "@/lib/session";
-import { defaultAnchor, readMeets, readOverrides, readProfile, todayKey } from "@/lib/lane";
+import { defaultAnchor, readBlocks, readMeets, readOverrides, readProfile, todayKey } from "@/lib/lane";
 import { gymSeason } from "@/lib/gymplan";
-import { customWeek } from "@/lib/gymcustom";
+import { customWeek, trackOn } from "@/lib/gymcustom";
 import { isOwner } from "@/lib/owner";
-import { swimRange } from "@/lib/season";
+import { swimRange, taperWeekOn } from "@/lib/season";
+import { cleanBlock, cleanWeek } from "@/lib/gymweek";
 import { addDays, weekStart } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
@@ -13,9 +14,9 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 async function view(userId: number) {
   const today = todayKey();
-  const [p, meets, overrides] = await Promise.all([readProfile(userId), readMeets(userId), readOverrides(userId)]);
+  const [p, meets, overrides, blocks] = await Promise.all([readProfile(userId), readMeets(userId), readOverrides(userId), readBlocks(userId)]);
   const from = weekStart(addDays(today, -21));
-  const lastMeet = meets.length ? meets[meets.length - 1].end : today;
+  const lastMeet = [today, ...meets.map((m) => m.end), ...blocks.map((b) => b.end), ...overrides.map((o) => o.weekStart)].sort().pop()!;
   const to = addDays(weekStart(lastMeet > addDays(today, 84) ? lastMeet : addDays(today, 112)), 6);
   const anchor = defaultAnchor(p, today);
   const own = isOwner(userId);
@@ -32,8 +33,11 @@ async function view(userId: number) {
     waveAnchor: anchor,
     meets,
     overrides,
-    weeks: own ? gymSeason(from, to, { meets, overrides, waveAnchor: anchor }) : mine(),
-    days: swimRange(from, to, meets).map((d) => ({ day: d.day, phase: d.phase, volumePct: d.volumePct, meet: d.meet?.id ?? null })),
+    blocks,
+    taper: p.gymTaper,
+    sessions: (p.gymPlan?.sessions ?? []).map((s) => ({ id: s.id, name: s.name, track: trackOn(s, "9999-12-31"), trackFrom: s.trackFrom })),
+    weeks: (own ? gymSeason(from, to, { ...ctx, waveAnchor: anchor }) : mine()).map((w) => ({ ...w, set: taperWeekOn(w.weekStart, meets, p.gymTaper) })),
+    days: swimRange(from, to, meets, { weeks: overrides, blocks, taper: p.gymTaper }).map((d) => ({ day: d.day, phase: d.phase, volumePct: d.volumePct, meet: d.meet?.id ?? null })),
   };
 }
 
@@ -48,7 +52,8 @@ export async function GET() {
  * - { meet: {...} }            create/update a meet
  * - { deleteMeet: id }
  * - { fullSend: id, on: bool } switch a meet to full send from today
- * - { week: { weekStart, strengthReps?, powerReps?, off? } }  override a week (null fields clear)
+ * - { week: { weekStart, off?, strength: Part[], power: Part[], focus?, effort?, volume?, note? } }  write a week by hand
+ * - { block: {...} }, { deleteBlock: id }  a run of dates with a weekly timetable
  * - { clearWeek: weekStart }
  */
 export async function POST(req: Request) {
@@ -77,15 +82,28 @@ export async function POST(req: Request) {
     await sql`update meets set full_send=${!!b.on}, full_send_from=${b.on ? todayKey() : null} where id=${Number(b.fullSend)} and user_id=${id}`;
   }
   if (b.week && DAY.test(b.week.weekStart)) {
-    const w = b.week;
-    const sr = [8, 5, 3].includes(Number(w.strengthReps)) ? Number(w.strengthReps) : null;
-    const prp = [3, 4, 5].includes(Number(w.powerReps)) ? Number(w.powerReps) : null;
+    const w = b.week, ws = weekStart(w.weekStart);
+    const r = cleanWeek(w);
+    if ("error" in r) return NextResponse.json({ error: r.error }, { status: 400 });
+    // Kept alongside, so core reps and the weeks after it follow on from this one.
+    const heavy = r.plan.strength[r.plan.strength.length - 1]?.reps, fast = r.plan.power[r.plan.power.length - 1]?.reps;
+    const sr = heavy == null ? null : heavy <= 3 ? 3 : heavy <= 6 ? 5 : 8;
+    const prp = fast == null ? null : Math.max(3, Math.min(5, fast));
+    const plan = JSON.stringify(r.plan);
     await sql`
-      insert into gym_weeks (user_id, week_start, strength_reps, power_reps, off)
-      values (${id}, ${w.weekStart}, ${sr}, ${prp}, ${!!w.off})
-      on conflict (user_id, week_start) do update set strength_reps=${sr}, power_reps=${prp}, off=${!!w.off}`;
+      insert into gym_weeks (user_id, week_start, strength_reps, power_reps, off, plan)
+      values (${id}, ${ws}, ${sr}, ${prp}, ${!!w.off}, ${plan}::jsonb)
+      on conflict (user_id, week_start) do update set strength_reps=${sr}, power_reps=${prp}, off=${!!w.off}, plan=${plan}::jsonb`;
   }
   if (b.clearWeek && DAY.test(b.clearWeek)) await sql`delete from gym_weeks where user_id=${id} and week_start=${b.clearWeek}`;
+  if (b.block) {
+    const r = cleanBlock(b.block);
+    if ("error" in r) return NextResponse.json({ error: r.error }, { status: 400 });
+    const x = r.block, days = JSON.stringify(x.days);
+    if (b.block.id) await sql`update training_blocks set name=${x.name}, start_day=${x.start}, end_day=${x.end}, days=${days}::jsonb where id=${Number(b.block.id)} and user_id=${id}`;
+    else await sql`insert into training_blocks (user_id, name, start_day, end_day, days) values (${id}, ${x.name}, ${x.start}, ${x.end}, ${days}::jsonb)`;
+  }
+  if (b.deleteBlock) await sql`delete from training_blocks where id=${Number(b.deleteBlock)} and user_id=${id}`;
   if (b.waveAnchor && DAY.test(b.waveAnchor)) await sql`update profile set wave_anchor=${weekStart(b.waveAnchor)} where id=${id}`;
   return NextResponse.json(await view(id));
 }

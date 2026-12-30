@@ -3,12 +3,18 @@
 import { useEffect, useState } from "react";
 import { Hero, Segmented, Spinner, fmtDay, addDaysClient } from "../ui/bits";
 import { Sheet } from "../ui/sheet";
-import { IconPlus, IconTrophy } from "../ui/icons";
+import { IconGym, IconPlus, IconSwim, IconTrash, IconTrophy } from "../ui/icons";
+import { blockOn, itemsOn, partsText, type Block, type BlockItem, type TaperWeek, type Part, type Track, type WeekPlan } from "@/lib/gymweek";
+import { trackOn, type GymTaper } from "@/lib/gymcustom";
+import { nextTaperMeet } from "@/lib/season";
+import { Parts, Small, type Num, type PartDraft } from "../ui/parts";
+import { TaperCard } from "../ui/taper";
 
 type Meet = { id: string; name: string; start: string; end: string; course: "SC" | "LC"; priority: "A" | "B" | "C"; fullSend?: boolean; fullSendFrom?: string | null; venue: string | null };
-type Week = { weekStart: string; mode: "build" | "taper" | "off"; strengthReps: number; powerReps: number; waveCycle: number; source: string; lines?: string[]; label: string; change: { day: string; mode: "build" | "taper" | "off" } | null };
+type Week = { weekStart: string; mode: "build" | "taper" | "off"; strengthReps: number; powerReps: number; waveCycle: number; source: string; lines?: string[]; label: string; /** From a taper set up week by week. */ set?: TaperWeek | null; change: { day: string; mode: "build" | "taper" | "off" } | null };
 type Day = { day: string; phase: string; volumePct: number; meet: string | null };
-type Season = { today: string; custom: boolean; hasGym: boolean; waveAnchor: string; meets: Meet[]; overrides: { weekStart: string; strengthReps?: number; powerReps?: number; off?: boolean }[]; weeks: Week[]; days: Day[] };
+type Over = { weekStart: string; strengthReps?: number; powerReps?: number; off?: boolean; plan?: WeekPlan | null };
+type Season = { today: string; custom: boolean; hasGym: boolean; waveAnchor: string; meets: Meet[]; overrides: Over[]; blocks: Block[]; sessions: { id: string; name: string; track: Track; trackFrom?: string }[]; taper: GymTaper; weeks: Week[]; days: Day[] };
 type Ev = { id: number; event: string; course: string; targetMs: number | null; pbMs: number | null };
 type Res = { id: number; eventId: number; meetId: number | null; meetName: string | null; day: string; timeMs: number; round: string | null };
 
@@ -33,6 +39,8 @@ export default function SeasonPage() {
   const [tab, setTab] = useState<"plan" | "meets" | "times">("plan");
   const [meet, setMeet] = useState<Partial<Meet> | null>(null);
   const [week, setWeek] = useState<Week | null>(null);
+  const [block, setBlock] = useState<Draft | null>(null);
+  const [taper, setTaper] = useState(false);
   const [evEdit, setEvEdit] = useState<Partial<Ev> | null>(null);
   const [resFor, setResFor] = useState<Ev | null>(null);
 
@@ -43,10 +51,23 @@ export default function SeasonPage() {
     loadEv();
   }, []);
 
-  async function post(body: any) {
-    const r = await fetch("/api/season", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    if (r.ok) setD(await r.json());
+  /** What went wrong, or null once it's saved. */
+  async function post(body: any): Promise<string | null> {
+    try {
+      const r = await fetch("/api/season", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return j.error || "Didn't save — try again.";
+      setD(j);
+      return null;
+    } catch {
+      return "Didn't save — try again.";
+    }
   }
+  const newBlock = (): Draft => {
+    const last = d!.blocks[d!.blocks.length - 1];
+    const start = last && last.end >= d!.today ? addDaysClient(last.end, 1) : d!.weeks.find((w) => w.weekStart > d!.today)?.weekStart ?? d!.today;
+    return { name: `Block ${d!.blocks.length + 1}`, start, end: addDaysClient(start, 13), days: last ? structuredClone(last.days) : Array.from({ length: 7 }, () => []) };
+  };
   async function postEv(body: any) {
     const r = await fetch("/api/events", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     if (r.ok) setEv(await r.json());
@@ -55,11 +76,12 @@ export default function SeasonPage() {
   if (!d) return <div className="grid min-h-[60vh] place-items-center"><Spinner /></div>;
   const next = d.meets.find((m) => m.end >= d.today);
   const daysTo = next ? Math.round((Date.parse(next.start) - Date.parse(d.today)) / 86400000) : null;
+  const thisWeek = d.weeks.find((w) => w.weekStart <= d.today && addDaysClient(w.weekStart, 6) >= d.today);
   const dayMap = new Map(d.days.map((x) => [x.day, x]));
 
   return (
     <div className="space-y-5">
-      <Hero back="/" eyebrow={d.weeks.find((w) => w.weekStart <= d.today && addDaysClient(w.weekStart, 6) >= d.today)?.label ?? ""} title="Season" />
+      <Hero back="/" eyebrow={d.overrides.find((o) => o.weekStart === thisWeek?.weekStart)?.plan?.focus ?? (thisWeek?.lines ?? [thisWeek?.label]).join(" · ")} title="Season" />
 
       {next && (
         <section className="rise rise-1 panel-hot relative overflow-hidden p-5">
@@ -106,11 +128,25 @@ export default function SeasonPage() {
               </span>
             ))}
           </div>
+          <div data-tour="season-blocks" className="flex flex-wrap gap-1.5 pb-1 pt-1.5">
+            {d.blocks.filter((b) => b.end >= d.weeks[0].weekStart).map((b) => (
+              <button key={b.id} className="chip" data-on={b.start <= d.today && d.today <= b.end} onClick={() => setBlock(b)}>
+                {b.name} · {span(b)}
+              </button>
+            ))}
+            <button className="chip" onClick={() => setBlock(newBlock())}>
+              <IconPlus size={13} /> Timetable
+            </button>
+            <button className="chip" onClick={() => setTaper(true)}>
+              Taper
+            </button>
+          </div>
           {d.weeks.map((w) => {
             const days = Array.from({ length: 7 }, (_, i) => addDaysClient(w.weekStart, i));
             const meetHere = d.meets.find((m) => days.some((x) => x >= m.start && x <= m.end));
             const isNow = days.includes(d.today);
-            const over = d.overrides.some((o) => o.weekStart === w.weekStart);
+            const o = d.overrides.find((x) => x.weekStart === w.weekStart);
+            const about = [o?.plan?.focus, o?.plan?.effort ? `RPE ${o.plan.effort}` : null].filter(Boolean).join(" · ");
             return (
               <button
                 key={w.weekStart}
@@ -137,25 +173,22 @@ export default function SeasonPage() {
                       );
                     })}
                   </div>
+                  {about && <div className="mt-1 truncate text-[0.72rem] font-bold text-[var(--color-mut)]">{about}</div>}
                   {meetHere && (
                     <div className="mt-1 flex items-center gap-1 truncate text-[0.72rem] font-bold" style={{ color: "#ffd166" }}>
-                      <IconTrophy size={12} /> {meetHere.name}
+                      <span className="shrink-0"><IconTrophy size={12} /></span> <span className="truncate">{meetHere.name}</span>
                     </div>
                   )}
                 </div>
-                <div className="w-[4.8rem] shrink-0 text-right">
+                <div className="w-[5rem] shrink-0 text-right">
                   {w.lines ? (
                     w.lines.slice(0, 3).map((l, k) => (
-                      <span key={k} className="num block truncate text-[0.7rem] font-extrabold" style={{ color: w.mode === "taper" ? "var(--volt-1)" : "var(--color-mut)" }}>
+                      <span key={k} className="num block truncate text-[0.68rem] font-extrabold"  style={{ letterSpacing: 0, wordSpacing: "0.12em", color: w.mode === "taper" ? "var(--volt-1)" : "var(--color-mut)" }}>
                         {l}
                       </span>
                     ))
                   ) : w.mode === "off" ? (
                     <span className="text-[0.75rem] font-extrabold text-[var(--color-dim)]">No gym</span>
-                  ) : w.mode === "taper" ? (
-                    <span className="num text-[0.75rem] font-extrabold" style={{ color: "var(--volt-1)" }}>
-                      2×3 @80%
-                    </span>
                   ) : (
                     <span className="num block text-[0.75rem] font-extrabold">
                       <span style={{ color: "var(--volt-1)" }}>S×{w.strengthReps}</span> <span className="text-[var(--color-mut)]">P×{w.powerReps}</span>
@@ -163,10 +196,10 @@ export default function SeasonPage() {
                   )}
                   {w.change && (
                     <span className="block text-[0.62rem] font-bold text-[var(--color-mut)]">
-                      {w.change.mode === "taper" ? (d.custom ? "taper" : "2×3") : w.change.mode === "off" ? "off" : "build"} from {fmtDay(w.change.day, { weekday: "short" })}
+                      {w.change.mode === "taper" ? "taper" : w.change.mode === "off" ? "off" : "build"} from {fmtDay(w.change.day, { weekday: "short" })}
                     </span>
                   )}
-                  {over && <span className="text-[0.6rem] font-bold uppercase tracking-wider text-[var(--color-dim)]">set</span>}
+                  {o && !about && <span className="block text-[0.6rem] font-bold uppercase tracking-wider text-[var(--color-dim)]">set</span>}
                 </div>
               </button>
             );
@@ -269,16 +302,51 @@ export default function SeasonPage() {
       <Sheet open={!!week} onClose={() => setWeek(null)} title={week ? `Week of ${fmtDay(week.weekStart, { day: "numeric", month: "short" })}` : ""}>
         {week && (
           <WeekForm
+            key={week.weekStart}
             w={week}
-            custom={d.custom}
-            hasGym={d.hasGym}
-            o={d.overrides.find((o) => o.weekStart === week.weekStart)}
+            d={d}
+            onBlock={(b) => (setWeek(null), setBlock(b))}
             onSave={async (body) => {
-              await post(body);
-              setWeek(null);
+              const e = await post(body);
+              if (!e) setWeek(null);
+              return e;
             }}
           />
         )}
+      </Sheet>
+
+      <Sheet open={!!block} onClose={() => setBlock(null)} title={block?.id ? "Edit timetable" : "New timetable"} wide>
+        {block && (
+          <BlockForm
+            key={block.id ?? "new"}
+            b={block}
+            sessions={d.sessions}
+            onSave={async (body) => {
+              const e = await post(body);
+              if (!e) setBlock(null);
+              return e;
+            }}
+          />
+        )}
+      </Sheet>
+
+      <Sheet open={taper} onClose={() => setTaper(false)} title="Before a meet">
+        <TaperCard
+          bare
+          t={d.taper}
+          meet={nextTaperMeet(d.today, d.meets)}
+          tracks={d.hasGym ? (["strength", "power"] as Track[]).filter((t) => d.sessions.some((x) => x.track === t)) : []}
+          onSave={async (t) => {
+            try {
+              const r = await fetch("/api/gym/plan", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ taper: t }) });
+              if (!r.ok) return (await r.json().catch(() => ({}))).error || "Didn't save — try again.";
+              await load();
+              return null;
+            } catch {
+              return "Didn't save — try again.";
+            }
+          }}
+        />
       </Sheet>
 
       <Sheet open={!!evEdit} onClose={() => setEvEdit(null)} title={evEdit?.id ? "Edit event" : "New event"}>
@@ -360,35 +428,217 @@ function MeetForm({ m, onSave, onDelete }: { m: Partial<Meet>; onSave: (m: Parti
   );
 }
 
-function WeekForm({ w, o, onSave, custom, hasGym }: { w: Week; custom: boolean; hasGym: boolean; o?: { strengthReps?: number; powerReps?: number; off?: boolean }; onSave: (b: any) => void }) {
-  const [sr, setSr] = useState<number>(o?.strengthReps ?? w.strengthReps);
-  const [pr, setPr] = useState<number>(o?.powerReps ?? w.powerReps);
+type Draft = Omit<Block, "id"> & { id?: number };
+const span = (b: { start: string; end: string }) => {
+  const same = b.start.slice(0, 7) === b.end.slice(0, 7);
+  return `${fmtDay(b.start, same ? { day: "numeric" } : { day: "numeric", month: "short" })}–${fmtDay(b.end, { day: "numeric", month: "short" })}`;
+};
+
+function WeekForm({ w, d, onSave, onBlock }: { w: Week; d: Season; onSave: (b: any) => Promise<string | null>; onBlock: (b: Block) => void }) {
+  const o = d.overrides.find((x) => x.weekStart === w.weekStart);
+  const saved = (x: Over | undefined, t: Track): PartDraft[] | null => {
+    const parts = x?.plan?.[t];
+    if (parts?.length) return parts;
+    // Weeks set before they could hold more than reps.
+    const reps = x && !x.plan ? (t === "strength" ? x.strengthReps : x.powerReps) : null;
+    return reps ? [{ sets: 3, reps, load: "normal", value: null }] : null;
+  };
+  const [line, setLine] = useState<Record<Track, PartDraft[] | null>>({ strength: saved(o, "strength"), power: saved(o, "power") });
+  const [focus, setFocus] = useState(o?.plan?.focus ?? "");
+  const [effort, setEffort] = useState<Num>(o?.plan?.effort ?? null);
+  const [volume, setVolume] = useState<Num>(o?.plan?.volume ?? null);
+  const [note, setNote] = useState(o?.plan?.note ?? "");
   const [off, setOff] = useState(!!o?.off);
-  if (!hasGym) return <p className="text-sm text-[var(--color-mut)]">Set up a gym plan and its weeks show here.</p>;
-  if (w.mode !== "build" && !(custom && o?.off))
-    return <p className="text-sm text-[var(--color-mut)]">{w.mode === "taper" ? custom ? `Taper week: ${w.lines?.[0] ?? ""}.` : "Taper week: everything 2 × 3 at 80%." : "No gym — the meet's too close."}</p>;
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const save = async (body: any) => {
+    setBusy(true);
+    setErr((await onSave(body)) ?? "");
+    setBusy(false);
+  };
+  /** What it would be without anything written, for the owner's plan. Others have their cycles. */
+  const wrote = !!(saved(o, "strength") || saved(o, "power"));
+  const auto = (t: Track): PartDraft[] =>
+    w.set?.[t].length ? w.set[t]
+      : w.mode === "taper" && !wrote && !d.taper.weeks ? [{ sets: d.taper.sets, reps: d.taper.reps ?? 3, load: "pct", value: d.taper.pct }]
+        : [{ sets: 3, reps: d.custom ? 5 : t === "strength" ? w.strengthReps : w.powerReps, load: "normal", value: null }];
+  const autoText = (t: Track) =>
+    w.set?.off ? "No gym" : w.set?.[t].length ? partsText(w.set[t]) : wrote ? "Automatic"
+      : d.custom ? (w.mode === "build" ? "As in your plan" : w.lines?.[0] ?? "") : w.mode === "off" ? "No gym" : partsText(auto(t) as Part[]);
+
+  /** Which sessions each line is for, that week. A line nobody follows isn't shown. */
+  const follows = (t: Track) => d.sessions.filter((s) => trackOn({ ...s, exercises: [] }, w.weekStart) === t).map((s) => s.name);
+  const tracks = (["strength", "power"] as Track[]).filter((t) => follows(t).length || line[t]);
+  const before = d.overrides.find((x) => x.weekStart === addDaysClient(w.weekStart, -7));
+  const focuses = [...new Set(d.overrides.flatMap((x) => (x.plan?.focus ? [x.plan.focus] : [])))].filter((x) => x !== focus).slice(0, 6);
+  const days = Array.from({ length: 7 }, (_, i) => addDaysClient(w.weekStart, i));
+  const b = days.map((x) => blockOn(x, d.blocks)).find(Boolean);
+  const nameOf = (id: string | null) => d.sessions.find((x) => x.id === id)?.name ?? "Gym";
+
   return (
-    <div className="space-y-4">
-      {!custom && <><div>
-        <div className="eyebrow mb-2">S1 · Strength reps</div>
-        <Segmented options={[8, 5, 3].map((n) => ({ value: String(n), label: `× ${n}` }))} value={String(sr)} onChange={(v) => setSr(Number(v))} />
-      </div>
+    <div className="space-y-5">
+      {b && (
+        <button className="sunk press block w-full space-y-1 p-3 text-left" onClick={() => onBlock(b)}>
+          <span className="eyebrow mb-1.5 block">{b.name}</span>
+          {days.map((x) => {
+            const items = itemsOn(x, d.blocks);
+            return (
+              <span key={x} className="flex gap-3 text-[0.8rem]">
+                <span className="w-8 shrink-0 font-bold text-[var(--color-dim)]">{fmtDay(x, { weekday: "short" })}</span>
+                <span className="min-w-0 flex-1 text-[var(--color-mut)]">
+                  {items?.length ? items.map((y, i) => (
+                    <span key={i} className="block">
+                      <span style={{ color: y.type === "gym" ? "var(--volt-1)" : "var(--lane-1)" }}>{y.type === "gym" ? "Gym" : "Swim"}</span> {y.half.toUpperCase()} · {y.type === "gym" ? nameOf(y.session) : y.label || "Swim"}
+                    </span>
+                  )) : "Off"}
+                </span>
+              </span>
+            );
+          })}
+        </button>
+      )}
+
+      {before && (
+        <button
+          className="btn btn-sm w-full"
+          onClick={() => {
+            setLine({ strength: saved(before, "strength"), power: saved(before, "power") });
+            setFocus(before.plan?.focus ?? "");
+            setEffort(before.plan?.effort ?? null);
+            setVolume(before.plan?.volume ?? null);
+            setOff(!!before.off);
+          }}
+        >
+          Copy the week before
+        </button>
+      )}
+
       <div>
-        <div className="eyebrow mb-2">S2 · S3 · Power wave</div>
-        <Segmented options={[3, 4, 5].map((n) => ({ value: String(n), label: `× ${n}` }))} value={String(pr)} onChange={(v) => setPr(Number(v))} />
-      </div></>}
-      <label className="flex items-center gap-2 text-sm font-bold">
-        <input type="checkbox" className="h-5 w-5 accent-[var(--a1)]" checked={off} onChange={(e) => setOff(e.target.checked)} /> Week off
-      </label>
-      {!custom && <p className="text-[0.75rem] text-[var(--color-dim)]">Weeks after this follow on from it.</p>}
+        <div className="eyebrow mb-2">Swimming</div>
+        <input className="field" placeholder="Focus, like Race prep" aria-label="Swimming focus" value={focus} onChange={(e) => setFocus(e.target.value)} />
+        {focuses.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {focuses.map((x) => <button key={x} className="chip" onClick={() => setFocus(x)}>{x}</button>)}
+          </div>
+        )}
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Small label="Volume, % of normal" placeholder="Automatic" value={volume} onChange={setVolume} />
+          <Small label="Week's effort, RPE" placeholder="1 to 10" value={effort} onChange={setEffort} />
+        </div>
+      </div>
+
+      {d.hasGym && (
+        <label className="flex items-center gap-2 text-sm font-bold">
+          <input type="checkbox" className="h-5 w-5 accent-[var(--a1)]" checked={off} onChange={(e) => setOff(e.target.checked)} /> No gym this week
+        </label>
+      )}
+
+      {d.hasGym && !off && tracks.map((t) => (
+        <div key={t}>
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <span className="min-w-0">
+              <span className="eyebrow block">Gym · {t === "strength" ? "Strength" : "Power"}</span>
+              <span className="mt-0.5 block truncate text-[0.75rem] text-[var(--color-dim)]">{follows(t).join(", ")}</span>
+            </span>
+            <button className="chip shrink-0" onClick={() => setLine({ ...line, [t]: line[t] ? null : auto(t) })}>
+              {line[t] ? "Use automatic" : "Change"}
+            </button>
+          </div>
+          {line[t] ? <Parts name={t} parts={line[t]!} onChange={(x) => setLine({ ...line, [t]: x })} /> : <div className="num text-base font-extrabold">{autoText(t)}</div>}
+        </div>
+      ))}
+
+      <textarea className="field min-h-[64px]" placeholder="Notes" aria-label="Notes" value={note} onChange={(e) => setNote(e.target.value)} />
+
+      {err && <p className="text-sm font-semibold text-[var(--color-bad)]" role="alert">{err}</p>}
       <div className="flex gap-2">
         {o && (
-          <button className="btn" onClick={() => onSave({ clearWeek: w.weekStart })}>
+          <button className="btn" disabled={busy} onClick={() => save({ clearWeek: w.weekStart })}>
             Reset
           </button>
         )}
-        <button className="btn btn-hot flex-1" onClick={() => onSave({ week: { weekStart: w.weekStart, strengthReps: sr, powerReps: pr, off } })}>
+        <button className="btn btn-hot flex-1" disabled={busy} onClick={() => save({ week: { weekStart: w.weekStart, strength: line.strength ?? [], power: line.power ?? [], focus, effort, volume, note, off } })}>
           Save week
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function BlockForm({ b: init, sessions, onSave }: { b: Draft; sessions: { id: string; name: string }[]; onSave: (b: any) => Promise<string | null> }) {
+  const [b, setB] = useState(init);
+  const [err, setErr] = useState("");
+  const [sure, setSure] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const setDay = (i: number, items: BlockItem[]) => setB({ ...b, days: Array.from({ length: 7 }, (_, j) => (j === i ? items : b.days[j] ?? [])) });
+  const save = async (body: any) => {
+    setBusy(true);
+    setErr((await onSave(body)) ?? "");
+    setBusy(false);
+  };
+  return (
+    <div className="space-y-5">
+      <input className="field" placeholder="Name" aria-label="Block name" value={b.name} onChange={(e) => setB({ ...b, name: e.target.value })} />
+      <div className="grid grid-cols-2 gap-2">
+        {(["start", "end"] as const).map((k) => (
+          <label key={k} className="min-w-0 text-[0.7rem] font-bold text-[var(--color-mut)]">
+            {k === "start" ? "First day" : "Last day"}
+            <input type="date" className="field mt-1 min-w-0 [color-scheme:dark]" value={b[k]} onChange={(e) => setB({ ...b, [k]: e.target.value })} />
+          </label>
+        ))}
+      </div>
+      <div className="space-y-2">
+        {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((name, i) => {
+          const items = b.days[i] ?? [];
+          const set = (k: number, x: Partial<BlockItem>) => setDay(i, items.map((y, j) => (j === k ? { ...y, ...x } : y)));
+          return (
+            <div key={name} className="sunk p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-extrabold">{name}</span>
+                <span className="flex gap-1.5">
+                  <button className="chip" aria-label={`Add a swim on ${name}`} onClick={() => setDay(i, [...items, { type: "swim", half: "pm", label: "", session: null }])}>
+                    <IconPlus size={12} /> Swim
+                  </button>
+                  {sessions.length > 0 && (
+                    <button className="chip" aria-label={`Add gym on ${name}`} onClick={() => setDay(i, [...items, { type: "gym", half: "am", label: "", session: sessions[0].id }])}>
+                      <IconPlus size={12} /> Gym
+                    </button>
+                  )}
+                </span>
+              </div>
+              {items.map((x, k) => (
+                <div key={k} className="mt-2 flex items-center gap-2">
+                  <span className="shrink-0" style={{ color: x.type === "gym" ? "var(--volt-1)" : "var(--lane-1)" }}>{x.type === "gym" ? <IconGym size={18} /> : <IconSwim size={18} />}</span>
+                  <button className="chip shrink-0" aria-label={`${name} ${x.type} is ${x.half}, change`} onClick={() => set(k, { half: x.half === "am" ? "pm" : "am" })}>
+                    {x.half.toUpperCase()}
+                  </button>
+                  {x.type === "gym" ? (
+                    <select className="field min-h-[42px] min-w-0 flex-1 py-1.5 [color-scheme:dark]" aria-label={`${name} gym session`} value={x.session ?? ""} onChange={(e) => set(k, { session: e.target.value })}>
+                      {!sessions.some((s) => s.id === x.session) && <option value={x.session ?? ""}>Pick a session</option>}
+                      {sessions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    </select>
+                  ) : (
+                    <input className="field min-h-[42px] min-w-0 flex-1 py-1.5" placeholder="Where and what" aria-label={`${name} swim`} value={x.label} onChange={(e) => set(k, { label: e.target.value })} />
+                  )}
+                  <button className="btn btn-icon btn-sm btn-ghost shrink-0" aria-label={`Remove ${name} ${x.type}`} onClick={() => setDay(i, items.filter((_, j) => j !== k))}>
+                    <IconTrash size={15} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+      {err && <p className="text-sm font-semibold text-[var(--color-bad)]" role="alert">{err}</p>}
+      <div className="flex gap-2">
+        {b.id && (
+          <button className="btn" disabled={busy} onClick={() => (sure ? save({ deleteBlock: b.id }) : setSure(true))}>
+            {sure ? "Really delete?" : "Delete"}
+          </button>
+        )}
+        <button className="btn btn-hot flex-1" disabled={busy} onClick={() => save({ block: b })}>
+          Save timetable
         </button>
       </div>
     </div>

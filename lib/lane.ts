@@ -9,9 +9,10 @@ import { planDay, kindDef, DEFAULT_SWIM, DEFAULT_GYM, type Body, type DayKind, t
 import { coach, type CoachOut } from "./coach";
 import { isScan, trendLine, type WeighIn } from "./trend";
 import { SEGMENT_KEYS, EXTRA_KEYS } from "./scan";
-import { swimDay, type Meet, type SwimDay } from "./season";
-import { gymDay, nextSession, type GymDay, type SessionId, type WeekOverride } from "./gymplan";
+import { swimDay, swimPlanned, type Meet, type SwimDay } from "./season";
+import { gymDay, OWNER_PLAN, OWNER_TAPER, type GymDay, type SessionId, type WeekOverride } from "./gymplan";
 import { customDay, storedPlan, storedTaper, type GymPlan, type GymTaper } from "./gymcustom";
+import { itemsOn, storedWeek, timetabled, type Block, type BlockItem } from "./gymweek";
 import { isOwner } from "./owner";
 import { topUp, type TopUp } from "./topup";
 import { parseSet } from "./swimset";
@@ -47,7 +48,7 @@ export type LaneProfile = {
   steer: number;
   steerOn: string | null;
   waveAnchor: string | null;
-  /** Their own gym plan. The owner's is built in, so his is always null here. */
+  /** Their gym plan, or null before there is one. The owner starts from the built-in one. */
   gymPlan: GymPlan | null;
   gymTaper: GymTaper;
   /** False until they've said who they are: the plan would be for somebody else. */
@@ -73,8 +74,8 @@ export async function readProfile(userId: number): Promise<LaneProfile> {
     steer: Number(p.lane_steer) || 0,
     steerOn: p.lane_steer_on ? iso(p.lane_steer_on) : null,
     waveAnchor: p.wave_anchor ? iso(p.wave_anchor) : null,
-    gymPlan: storedPlan(p.gym_plan),
-    gymTaper: storedTaper(p.gym_taper),
+    gymPlan: storedPlan(p.gym_plan) ?? (isOwner(userId) ? OWNER_PLAN : null),
+    gymTaper: isOwner(userId) ? { ...OWNER_TAPER, ...(p.gym_taper ?? {}) } : storedTaper(p.gym_taper),
     setupDone: isOwner(userId) || !!p.setup_done,
     guide: p.guide ?? {},
   };
@@ -148,7 +149,13 @@ export async function readOverrides(userId: number): Promise<WeekOverride[]> {
     powerReps: (num(r.power_reps) ?? undefined) as WeekOverride["powerReps"],
     off: !!r.off,
     note: r.note ?? undefined,
+    plan: storedWeek(r.plan),
   }));
+}
+
+export async function readBlocks(userId: number): Promise<Block[]> {
+  const rows = (await sql`select * from training_blocks where user_id = ${userId} order by start_day, id`) as any[];
+  return rows.map((r) => ({ id: Number(r.id), name: String(r.name), start: iso(r.start_day), end: iso(r.end_day), days: (r.days ?? []) as BlockItem[][] }));
 }
 
 /** The default wave anchor: the Monday of the first week the app saw you, which counts as a "3" week. */
@@ -224,7 +231,7 @@ export async function readSwims(userId: number, from: string, to: string): Promi
 /* The day                                                             */
 /* ------------------------------------------------------------------ */
 
-export type StoredSession = { type: "swim"; slot: "am" | "pm"; at: string | null } | { type: "gym"; at: string | null };
+export type StoredSession = { type: "swim"; slot: "am" | "pm"; at: string | null } | { type: "gym"; slot?: "am" | "pm"; at: string | null };
 
 export type DayRow = {
   kind: DayKind;
@@ -240,7 +247,7 @@ export type DayRow = {
 export function skeleton(kind: DayKind, prev: StoredSession[] = []): StoredSession[] {
   const k = kindDef(kind);
   const prevSwims = prev.filter((s): s is Extract<StoredSession, { type: "swim" }> => s.type === "swim");
-  const prevGym = prev.find((s) => s.type === "gym");
+  const prevGym = prev.find((s): s is Extract<StoredSession, { type: "gym" }> => s.type === "gym");
   const out: StoredSession[] = [];
   if (k.swims === 2) {
     out.push({ type: "swim", slot: "am", at: prevSwims.find((s) => s.slot === "am")?.at ?? null });
@@ -249,7 +256,7 @@ export function skeleton(kind: DayKind, prev: StoredSession[] = []): StoredSessi
     const s = prevSwims[0];
     out.push({ type: "swim", slot: s?.slot ?? "pm", at: s?.at ?? null });
   }
-  if (k.gym) out.push({ type: "gym", at: prevGym?.at ?? null });
+  if (k.gym) out.push({ type: "gym", ...(prevGym?.slot ? { slot: prevGym.slot } : {}), at: prevGym?.at ?? null });
   return out;
 }
 
@@ -267,7 +274,15 @@ export async function readDayRow(userId: number, day: string): Promise<DayRow> {
       set: true,
     };
   }
-  // Not set yet: guess from the same weekday in recent weeks.
+  // Not set yet: the timetable, if a block covers it.
+  const [blocks, meets] = await Promise.all([readBlocks(userId), readMeets(userId)]);
+  const items = itemsOn(day, blocks);
+  if (items) {
+    const planned = items.map((x): StoredSession => (x.type === "swim" ? { type: "swim", slot: x.half, at: null } : { type: "gym", slot: x.half, at: null }));
+    const kind = meets.some((m) => m.start <= day && day <= m.end) ? "gala" : kindWith("rest", new Set(items.filter((x) => x.type === "swim").map((x) => x.half)).size, items.some((x) => x.type === "gym"));
+    return { kind, sessions: skeleton(kind, planned), choices: {}, times: {}, treat: null, eaten: {}, set: false };
+  }
+  // Otherwise guess from the same weekday in recent weeks.
   const wd = weekdayOf(day);
   const past = (await sql`
     select day, kind, sessions from day_plans where user_id = ${userId} and day < ${day} and day >= ${addDays(day, -35)}
@@ -334,7 +349,7 @@ export type Today = {
 
 export async function buildToday(userId: number, day: string): Promise<Today> {
   await ensureLibrary(userId);
-  const [p, entries, meets, overrides, history, row, foods, recipes, swims, supps] = await Promise.all([
+  const [p, entries, meets, overrides, history, row, foods, recipes, swims, supps, blocks] = await Promise.all([
     readProfile(userId),
     readEntries(userId),
     readMeets(userId),
@@ -345,6 +360,7 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
     listRecipes(userId),
     readSwims(userId, addDays(day, -28), day),
     listSupps(userId),
+    readBlocks(userId),
   ]);
   // A day is sized from what was known before it began: today's weigh-in counts from tomorrow,
   // so meals you've already eaten never get re-portioned under you.
@@ -353,8 +369,9 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
   const todaySwims = swims.filter((w) => w.day === day);
   const pastSwims = swims.filter((w) => w.day < day);
 
-  const sd = swimDay(day, meets);
-  const protect = protectsFuel(sd);
+  const sd = swimPlanned(day, meets, { weeks: overrides, blocks, taper: p.gymTaper });
+  // Close to a meet the fuel stays protected, however the swimming was written.
+  const protect = protectsFuel(sd) || protectsFuel(swimDay(day, meets));
   const c = coach({
     entries: basis,
     today: day,
@@ -379,8 +396,12 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
   const completed = history.filter((h) => h.endedAt).map((h) => ({ day: h.day, session: h.session, completed: true }));
   const gymToday = history.find((h) => h.day === day) ?? null;
   const own = isOwner(userId);
-  const theirs = own || !p.gymPlan ? null : customDay(day, { plan: p.gymPlan, taper: p.gymTaper, meets, overrides, history: completed.filter((h) => h.day < day || !gymToday) }, gymToday?.session);
-  const gym: Today["gym"] = !own ? (theirs ? { session: theirs.session, mode: theirs.mode, name: theirs.name } : { session: "", mode: "build", none: true }) : gymDay(day, { meets, overrides, waveAnchor: defaultAnchor(p, day), history: completed.filter((h) => h.day < day || !gymToday) }, (gymToday?.session as SessionId) ?? undefined);
+  const before = completed.filter((h) => h.day < day || !gymToday);
+  const due = gymToday?.session ?? timetabled(day, blocks, before, p.gymPlan?.sessions.map((s) => s.id) ?? []) ?? undefined;
+  const ctx = { plan: p.gymPlan ?? { sessions: [] }, taper: p.gymTaper, meets, overrides, history: before };
+  const theirs = own || !p.gymPlan ? null : customDay(day, ctx, due);
+  const g = own ? gymDay(day, { ...ctx, waveAnchor: defaultAnchor(p, day) }, due) : null;
+  const gym: Today["gym"] = g ? { session: g.session, mode: g.mode } : theirs ? { session: theirs.session, mode: theirs.mode, name: theirs.name } : { session: "", mode: "build", none: true };
 
   // Sessions, with the logged facts dropped in where we have them.
   const plannedSwims = row.sessions.filter((s) => s.type === "swim");
@@ -430,9 +451,9 @@ export async function buildToday(userId: number, day: string): Promise<Today> {
     }
     if (gymToday) {
       const mins = gymToday.endedAt ? Math.round((Date.parse(gymToday.endedAt) - Date.parse(gymToday.startedAt)) / 60000) : DEFAULT_GYM.minutes;
-      return { type: "gym", at: s.at, minutes: Math.max(20, Math.min(150, mins)), session: gymToday.session, logged: !!gymToday.endedAt };
+      return { type: "gym", slot: s.slot, at: s.at, minutes: Math.max(20, Math.min(150, mins)), session: gymToday.session, logged: !!gymToday.endedAt };
     }
-    return { type: "gym", at: s.at, minutes: null, session: gym.session, logged: false };
+    return { type: "gym", slot: s.slot, at: s.at, minutes: null, session: gym.session, logged: false };
   });
 
   const body = bodyFrom(p, basis, day);

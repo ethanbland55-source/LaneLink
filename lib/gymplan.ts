@@ -31,6 +31,11 @@
  *    week and the cycle counter goes up when a 5 week is followed by a 3 week.
  *    Taper/off windows always beat overrides (GymWeek.source tells the UI).
  *
+ * All of that is where it STARTS. His coach's plan comes in blocks and changes, so:
+ *  - the sessions, exercises and gym taper can be edited (ctx.plan, ctx.taper);
+ *  - a week written by hand (WeekOverride.plan, see lib/gymweek.ts) beats the wave,
+ *    the strength block AND the taper windows. Only race days and full send beat it.
+ *
  * Week-based vs date-based: reps are decided by the week the workout falls in
  * (Monday weekStart). Taper/off is decided by the actual DATE, so a workout on
  * 8 days out is a taper session and the next day (7 out) is off, even in the
@@ -39,10 +44,14 @@
  * window. Use `gymDay` for the real decision.
  */
 import { addDays, daysBetween, weekStart } from "@/lib/dates";
-import { taperEligible, taperStartDay, type Meet } from "@/lib/season";
+import { taperEligible, taperWeekOn, type Meet } from "@/lib/season";
 import { restFor, type RestWindow } from "@/lib/rest";
 
-export type SessionId = "S1" | "S2" | "S3";
+import { taperFrom, trackOn, written, writtenModes, type GymPlan, type GymTaper, type PlanExercise, type PlanSession } from "@/lib/gymcustom";
+import { isLight, totalSets, type Part, type Track, type WeekPlan } from "@/lib/gymweek";
+
+/** S1, S2, S3, and any he adds. */
+export type SessionId = string;
 export type ExerciseKind = "strength" | "power" | "plyo" | "core";
 export type Exercise = {
   id: string;
@@ -106,27 +115,41 @@ export const SEED_PROGRAMME: Exercise[] = [
   ex("s3-standing-pallof-press", "S3", "Standing Pallof Press", "core", 6, { perSide: true, coreReps: [8, 10, 12] }),
 ];
 
+const LOWER_LIFTS = new Set(["s1-tbdl", "s1-rdl"]);
+/** The programme in the shape the plan editor uses: what he starts from. Null reps = they move with the week. */
+export const OWNER_PLAN: GymPlan = {
+  sessions: ([["S1", "Full Body Strength", "strength"], ["S2", "Full Body Power", "power"], ["S3", "Upper Body Power", "power"]] as const).map(([id, name, track]): PlanSession => ({
+    id, name, track, cycle: { type: "same" },
+    exercises: SEED_PROGRAMME.filter((e) => e.session === id).sort((a, b) => a.order - b.order).map((e): PlanExercise => ({
+      id: e.id, name: e.name, kind: e.kind, sets: BUILD_SETS, reps: null, perSide: !!e.perSide, bodyweight: !e.loaded, startKg: null,
+      stepKg: LOWER_LIFTS.has(e.id) ? 5 : 2.5, ...(e.coreReps ? { coreReps: e.coreReps } : {}), ...(e.holdSec ? { holdSec: e.holdSec } : {}),
+    })),
+  })),
+};
+export const OWNER_TAPER: GymTaper = { on: true, from: GYM_TAPER_FROM, stop: GYM_OFF_FROM, sets: TAPER_SETS, reps: TAPER_REPS, pct: TAPER_LOAD_PCT };
+
 // ---- rotation ----------------------------------------------------------
 
 /** The session after the most recent completed one (S1 if none). `manual` always wins. */
 export function nextSession(
   history: { day: string; session: SessionId; completed: boolean }[],
   manual?: SessionId | null,
+  rotation: SessionId[] = ROTATION,
 ): SessionId {
   if (manual) return manual;
   let last: { day: string; session: SessionId } | null = null;
   for (const h of history) {
     if (h.completed && (!last || h.day >= last.day)) last = h; // ties: later in the array wins
   }
-  if (!last) return "S1";
-  return ROTATION[(ROTATION.indexOf(last.session) + 1) % ROTATION.length];
+  if (!last) return rotation[0];
+  return rotation[(rotation.indexOf(last.session) + 1) % rotation.length];
 }
 
 // ---- weeks -------------------------------------------------------------
 
 export type StrengthReps = 8 | 5 | 3;
 export type PowerReps = 3 | 4 | 5;
-export type WeekOverride = { weekStart: string; strengthReps?: StrengthReps; powerReps?: PowerReps; off?: boolean; note?: string };
+export type WeekOverride = { weekStart: string; strengthReps?: StrengthReps; powerReps?: PowerReps; off?: boolean; note?: string; plan?: WeekPlan | null };
 export type GymMode = "build" | "taper" | "off";
 export type GymWeek = {
   weekStart: string;
@@ -141,6 +164,8 @@ export type GymWeek = {
   label: string;
   /** a different mode starting part-way through the week (e.g. taper from Saturday) */
   change: { day: string; mode: GymMode } | null;
+  /** How the calendar says it, when S×/P× won't do. */
+  lines?: string[];
 };
 export type GymCtx = {
   meets: Meet[];
@@ -149,20 +174,30 @@ export type GymCtx = {
   waveAnchor: string;
   /** completed sessions, for choosing the default session in gymDay */
   history?: { day: string; session: SessionId; completed: boolean }[];
+  /** His edited programme and taper. Unset = as built in. */
+  plan?: GymPlan;
+  taper?: GymTaper;
 };
+const taperOf = (ctx: Pick<GymCtx, "taper">) => ctx.taper ?? OWNER_TAPER;
+const sessionsOf = (ctx: Pick<GymCtx, "plan">) => (ctx.plan ?? OWNER_PLAN).sessions;
+const writtenCtx = (ctx: GymCtx) => ({ meets: ctx.meets, overrides: ctx.overrides, taper: taperOf(ctx) });
 
 /** What the calendar says about one date, ignoring overrides. */
-export function gymMode(day: string, meets: Meet[]): { mode: GymMode; daysOut: number | null; meet: Meet | null } {
+export function gymMode(day: string, meets: Meet[], taper: GymTaper = OWNER_TAPER): { mode: GymMode; daysOut: number | null; meet: Meet | null } {
   const racing = meets.find((m) => m.start <= day && day <= m.end);
   if (racing) return { mode: "off", daysOut: daysBetween(day, racing.start), meet: racing };
   let next: Meet | null = null;
   for (const m of meets) {
     if (m.start > day && taperEligible(m, day) && (!next || m.start < next.start)) next = m;
   }
-  if (!next) return { mode: "build", daysOut: null, meet: null };
+  if (!next || !taper.on) return { mode: "build", daysOut: null, meet: null };
   const out = daysBetween(day, next.start);
-  if (out <= GYM_OFF_FROM) return { mode: "off", daysOut: out, meet: next };
-  if (out <= GYM_TAPER_FROM) return { mode: "taper", daysOut: out, meet: next };
+  if (taper.weeks?.length) {
+    const off = taperWeekOn(day, meets, taper)?.off;
+    return { mode: off ? "off" : "build", daysOut: out, meet: off ? next : null };
+  }
+  if (out <= taper.stop) return { mode: "off", daysOut: out, meet: next };
+  if (out <= taper.from) return { mode: "taper", daysOut: out, meet: next };
   return { mode: "build", daysOut: out, meet: null };
 }
 
@@ -202,27 +237,27 @@ function waveAt(ws: string, ctx: GymCtx, ov: Map<string, WeekOverride>): { reps:
  * A meet only counts if it is a taper meet as of the END of the week asked about,
  * so switching a B meet to full send never rewrites weeks that were already done.
  */
-function defaultStrengthReps(ws: string, meets: Meet[]): StrengthReps {
+function defaultStrengthReps(ws: string, meets: Meet[], taper: GymTaper): StrengthReps {
   const wEnd = addDays(ws, 6);
   let next: Meet | null = null;
   for (const m of meets) {
     if (m.end >= ws && taperEligible(m, wEnd) && (!next || m.start < next.start)) next = m;
   }
   if (!next) return 8;
-  const k = daysBetween(ws, weekStart(addDays(next.start, -GYM_TAPER_FROM))) / 7; // whole weeks before the taper week
+  const k = daysBetween(ws, weekStart(taperFrom(next.start, taper))) / 7; // whole weeks before the taper week
   if (k <= STRENGTH_BLOCK_WEEKS) return 3;
   if (k <= 2 * STRENGTH_BLOCK_WEEKS) return 5;
   return 8;
 }
 
-type WeekPlan = { strengthReps: StrengthReps; powerReps: PowerReps; waveCycle: number; override: WeekOverride | null };
+type Reps = { strengthReps: StrengthReps; powerReps: PowerReps; waveCycle: number; override: WeekOverride | null };
 
-function planFor(ws: string, ctx: GymCtx): WeekPlan {
+function planFor(ws: string, ctx: GymCtx): Reps {
   const ov = overrideMap(ctx.overrides);
   const o = ov.get(ws) ?? null;
   const wave = waveAt(ws, ctx, ov);
   return {
-    strengthReps: o?.strengthReps ?? defaultStrengthReps(ws, ctx.meets),
+    strengthReps: o?.strengthReps ?? defaultStrengthReps(ws, ctx.meets, taperOf(ctx)),
     powerReps: wave.reps,
     waveCycle: wave.cycle,
     override: o,
@@ -232,10 +267,14 @@ function planFor(ws: string, ctx: GymCtx): WeekPlan {
 const strengthIdx = (r: StrengthReps): 0 | 1 | 2 => (r === 8 ? 0 : r === 5 ? 1 : 2);
 const powerIdx = (r: PowerReps): 0 | 1 | 2 => (r === 3 ? 0 : r === 4 ? 1 : 2);
 
+const taperText = (t: GymTaper) => (t.reps ? `${t.sets}×${t.reps} @ ${t.pct}%` : `${t.sets} sets @ ${t.pct}%`);
+
 export function gymWeek(weekStartDay: string, ctx: GymCtx): GymWeek {
   const ws = weekStart(weekStartDay);
   const plan = planFor(ws, ctx);
-  const modes = Array.from({ length: 7 }, (_, i) => gymMode(addDays(ws, i), ctx.meets).mode);
+  const t = taperOf(ctx);
+  const wrote = writtenModes(ws, sessionsOf(ctx), writtenCtx(ctx));
+  const modes = wrote.modes.map((m, i) => m ?? gymMode(addDays(ws, i), ctx.meets, t).mode);
   // The week is summarised by what most of its days are; a change part-way
   // through (taper starting on the Saturday, say) is reported as `change`.
   const count = (m: GymMode) => modes.filter((x) => x === m).length;
@@ -247,11 +286,14 @@ export function gymWeek(weekStartDay: string, ctx: GymCtx): GymWeek {
   const buildIdx = { S1: strengthIdx(plan.strengthReps), S2: powerIdx(plan.powerReps), S3: powerIdx(plan.powerReps) };
   const common = { weekStart: ws, waveCycle: plan.waveCycle, change };
 
+  if (wrote.lines && main !== "off") {
+    return { ...common, mode: main, strengthReps: plan.strengthReps, powerReps: plan.powerReps, sets: BUILD_SETS, loadPct: 100, coreIdx: buildIdx, source: "override", label: wrote.label, lines: wrote.lines };
+  }
   if (main === "off") {
     return { ...common, mode: "off", strengthReps: plan.strengthReps, powerReps: plan.powerReps, sets: 0, loadPct: 100, coreIdx: buildIdx, source: "taper", label: `No gym — meet week${note}` };
   }
   if (main === "taper") {
-    return { ...common, mode: "taper", strengthReps: 3, powerReps: 3, sets: TAPER_SETS, loadPct: TAPER_LOAD_PCT, coreIdx: { S1: 0, S2: 0, S3: 0 }, source: "taper", label: `Taper — ${TAPER_SETS}×${TAPER_REPS} @ ${TAPER_LOAD_PCT}%${note}` };
+    return { ...common, mode: "taper", strengthReps: 3, powerReps: 3, sets: t.sets, loadPct: t.pct, coreIdx: { S1: 0, S2: 0, S3: 0 }, source: "taper", label: `Taper — ${taperText(t)}${note}`, lines: [taperText(t)] };
   }
   if (ov?.off) {
     return { ...common, mode: "off", strengthReps: plan.strengthReps, powerReps: plan.powerReps, sets: 0, loadPct: 100, coreIdx: buildIdx, source: "override", label: `No gym — week off${note}` };
@@ -283,15 +325,17 @@ export type Prescription = {
   loadPct: number;
   rest: RestWindow;
   cue: string;
+  /** This week's own sets, when it was written by hand. */
+  parts?: Part[];
 };
 
-function cueFor(e: Exercise, reps: number, taper: boolean): string {
+function cueFor(e: Pick<PlanExercise, "kind" | "holdSec" | "name">, reps: number, taper: boolean, pct: number): string {
   if (e.kind === "core") {
     if (e.holdSec) return `Hold ${e.holdSec[0]}–${e.holdSec[1]} s each rep`;
     if (e.name === "Woodchops") return "Explosive, full range — stop when speed drops";
     return "Controlled reps, no momentum";
   }
-  if (taper) return "80% — crisp and fast, leave reps in the tank";
+  if (taper) return `${pct}% — crisp and fast, leave reps in the tank`;
   if (e.kind === "plyo") return "Max intent, land soft — stop the set if height drops";
   if (e.kind === "power") return "Move it fast — stop the set if speed drops";
   if (reps <= 3) return "Heavy triples, full reset between reps";
@@ -299,29 +343,36 @@ function cueFor(e: Exercise, reps: number, taper: boolean): string {
   return "Controlled tempo, stop 1–2 reps short of failure";
 }
 
-function prescribe(session: SessionId, mode: GymMode, plan: { strengthReps: StrengthReps; powerReps: PowerReps }): Prescription[] {
+function prescribe(s: PlanSession, mode: GymMode, plan: { strengthReps: StrengthReps; powerReps: PowerReps }, track: Track, parts: Part[] | null, t: GymTaper): Prescription[] {
   if (mode === "off") return [];
   const taper = mode === "taper";
-  const coreI = session === "S1" ? strengthIdx(plan.strengthReps) : powerIdx(plan.powerReps);
-  return SEED_PROGRAMME.filter((e) => e.session === session)
-    .sort((a, b) => a.order - b.order)
-    .map((e) => {
-      let reps: number;
-      if (e.kind === "core") reps = e.coreReps![taper ? 0 : coreI];
-      else if (taper) reps = TAPER_REPS;
-      else reps = session === "S1" ? plan.strengthReps : plan.powerReps;
-      const loadPct = taper && e.loaded && e.kind !== "core" ? TAPER_LOAD_PCT : 100;
+  return s.exercises.map((e): Prescription => {
+    // A pull-up is trained as strength when the session is a strength one.
+    const kind = track === "strength" && e.kind === "power" ? "strength" : e.kind;
+    const own = kind === "core" || e.reps != null;
+    if (parts && !own) {
+      const reps = parts[parts.length - 1].reps, easy = taper && !parts.some((p) => p.load === "rpe");
       return {
-        exerciseId: e.id, name: e.name, kind: e.kind,
-        sets: taper ? TAPER_SETS : BUILD_SETS,
-        reps, perSide: !!e.perSide, holdSec: e.holdSec ?? null, loadPct,
-        rest: restFor({ kind: e.kind, reps, loadPct, taper }),
-        cue: cueFor(e, reps, taper),
+        exerciseId: e.id, name: e.name, kind, sets: totalSets(parts), reps, perSide: e.perSide, holdSec: e.holdSec ?? null, loadPct: 100,
+        rest: restFor({ kind, reps, taper: easy }), cue: "", parts,
       };
-    });
+    }
+    // Core that gets shorter as the week gets heavier goes with strength; core that builds goes with the power wave.
+    const c = e.coreReps;
+    const idx = taper && !parts ? 0 : c && c[0] > c[2] ? strengthIdx(plan.strengthReps) : powerIdx(plan.powerReps);
+    const reps = e.reps ?? (kind === "core" ? c?.[idx] ?? 10 : taper ? t.reps ?? (track === "strength" ? plan.strengthReps : plan.powerReps) : track === "strength" ? plan.strengthReps : plan.powerReps);
+    const loadPct = taper && !parts && !e.bodyweight && kind !== "core" ? t.pct : 100;
+    return {
+      exerciseId: e.id, name: e.name, kind,
+      sets: !taper ? e.sets : Math.min(e.sets, parts ? totalSets(parts) : t.sets),
+      reps, perSide: e.perSide, holdSec: e.holdSec ?? null, loadPct,
+      rest: restFor({ kind, reps, loadPct, taper }),
+      cue: cueFor(e, reps, taper, t.pct),
+    };
+  });
 }
 
-export type GymDay = { day: string; session: SessionId; mode: GymMode; prescription: Prescription[]; week: GymWeek };
+export type GymDay = { day: string; session: SessionId; name: string; track: Track; mode: GymMode; prescription: Prescription[]; week: GymWeek };
 
 /**
  * Resolve a real workout date. The session defaults to the next one in the
@@ -330,12 +381,16 @@ export type GymDay = { day: string; session: SessionId; mode: GymMode; prescript
  * off unless the taper window already decided it.
  */
 export function gymDay(day: string, ctx: GymCtx, session?: SessionId): GymDay {
-  const s = session ?? nextSession(ctx.history ?? []);
+  const all = sessionsOf(ctx);
+  const id = session ?? nextSession(ctx.history ?? [], null, all.map((x) => x.id));
+  const s = all.find((x) => x.id === id) ?? all[0];
+  const track = trackOn(s, day);
   const ws = weekStart(day);
   const plan = planFor(ws, ctx);
-  let mode = gymMode(day, ctx.meets).mode;
-  if (mode === "build" && plan.override?.off) mode = "off";
-  return { day, session: s, mode, prescription: prescribe(s, mode, plan), week: gymWeek(ws, ctx) };
+  const parts = written(track, day, writtenCtx(ctx));
+  let mode = parts ? (isLight(parts) ? "taper" : "build") : gymMode(day, ctx.meets, taperOf(ctx)).mode;
+  if (plan.override?.off) mode = "off";
+  return { day, session: s.id, name: s.name, track, mode, prescription: prescribe(s, mode, plan, track, parts, taperOf(ctx)), week: gymWeek(ws, ctx) };
 }
 
 // ---- load suggestions --------------------------------------------------
@@ -351,16 +406,16 @@ export const LOAD_STEP = 2.5;
 export const UPPER_INCREMENT = 2.5;
 export const LOWER_INCREMENT = 5;
 export const TAPER_LOOKBACK_DAYS = 21;
-const LOWER_LIFTS = new Set(["s1-tbdl", "s1-rdl"]);
 
 const roundStep = (kg: number) => Math.round(kg / LOAD_STEP) * LOAD_STEP;
 const epleyFactor = (reps: number) => 1 + reps / 30;
 
-export function suggestLoad(history: LoadEntry[], p: Prescription, week: GymWeek): { weightKg: number | null; why: string } {
+/** `o` is the exercise as he has it now and the line its session follows; without it, as built in. */
+export function suggestLoad(history: LoadEntry[], p: Prescription, week: GymWeek, o?: { e: PlanExercise; track: Track; pct: number }): { weightKg: number | null; why: string } {
   const e = SEED_PROGRAMME.find((x) => x.id === p.exerciseId);
   if (week.mode === "off") return { weightKg: null, why: "No gym this week" };
   if (!history.length) {
-    if (e && !e.loaded) return { weightKg: null, why: "Bodyweight — add load only when the reps feel easy" };
+    if (o ? o.e.bodyweight : e && !e.loaded) return { weightKg: null, why: "Bodyweight — add load only when the reps feel easy" };
     return { weightKg: null, why: "First time — pick a weight you could do 2 more reps with" };
   }
   const sorted = [...history].sort((a, b) => a.day.localeCompare(b.day));
@@ -370,7 +425,7 @@ export function suggestLoad(history: LoadEntry[], p: Prescription, week: GymWeek
     const recent = sorted.filter((h) => h.day <= ref && h.day >= addDays(ref, -TAPER_LOOKBACK_DAYS) && !h.taper);
     const pool = recent.length ? recent : [sorted[sorted.length - 1]];
     const top = Math.max(...pool.map((h) => h.weightKg));
-    return { weightKg: roundStep((top * TAPER_LOAD_PCT) / 100), why: `Taper: ${TAPER_LOAD_PCT}% of your heaviest recent working weight (${top} kg)` };
+    return { weightKg: roundStep((top * (o?.pct ?? TAPER_LOAD_PCT)) / 100), why: `Taper: ${o?.pct ?? TAPER_LOAD_PCT}% of your heaviest recent working weight (${top} kg)` };
   }
 
   let pool = sorted.filter((h) => !h.taper && h.day < week.weekStart);
@@ -378,8 +433,8 @@ export function suggestLoad(history: LoadEntry[], p: Prescription, week: GymWeek
   if (!pool.length) pool = sorted;
   const last = pool[pool.length - 1];
   const same = [...pool].reverse().find((h) => h.reps === p.reps);
-  const powerRule = e ? e.session !== "S1" && e.kind !== "core" : p.kind === "power" || p.kind === "plyo";
-  const inc = LOWER_LIFTS.has(p.exerciseId) ? LOWER_INCREMENT : UPPER_INCREMENT;
+  const powerRule = o ? o.track === "power" && p.kind !== "core" : e ? e.session !== "S1" && e.kind !== "core" : p.kind === "power" || p.kind === "plyo";
+  const inc = o ? o.e.stepKg : LOWER_LIFTS.has(p.exerciseId) ? LOWER_INCREMENT : UPPER_INCREMENT;
 
   if (same) {
     const done = same.sets >= p.sets;
@@ -387,7 +442,7 @@ export function suggestLoad(history: LoadEntry[], p: Prescription, week: GymWeek
       const increased = same.waveCycle !== undefined
         ? week.waveCycle > same.waveCycle
         : daysBetween(weekStart(same.day), week.weekStart) >= 21;
-      if (increased && done) return { weightKg: roundStep(same.weightKg + UPPER_INCREMENT), why: `New wave cycle and you finished every set at ${p.reps} reps last time: +${UPPER_INCREMENT} kg` };
+      if (increased && done) return { weightKg: roundStep(same.weightKg + (o?.e.stepKg ?? UPPER_INCREMENT)), why: `New wave cycle and you finished every set at ${p.reps} reps last time: +${o?.e.stepKg ?? UPPER_INCREMENT} kg` };
       if (increased) return { weightKg: same.weightKg, why: `Not every set was finished last cycle at ${p.reps} reps: repeat ${same.weightKg} kg` };
       return { weightKg: same.weightKg, why: `Same ${same.weightKg} kg as last time at ${p.reps} reps — same cycle, so move it faster` };
     }
@@ -415,8 +470,9 @@ export function sessionGapHours(prevEnd: string, nextStart: string): number {
 }
 
 /** S1 is the heavy strength day; S2 and S3 are power days. */
-export function sessionKind(s: SessionId): "strength" | "power" {
-  return s === "S1" ? "strength" : "power";
+export function sessionKind(s: SessionId, plan: GymPlan = OWNER_PLAN, day = ""): "strength" | "power" {
+  const x = plan.sessions.find((y) => y.id === s);
+  return x ? trackOn(x, day || "9999-12-31") : "power";
 }
 
 /**

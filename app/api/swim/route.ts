@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { ensureSchema, sql } from "@/lib/db";
 import { requireUser } from "@/lib/session";
-import { countTraining, readMeets, readSwims, todayKey, toSwim } from "@/lib/lane";
+import { countTraining, readBlocks, readMeets, readOverrides, readProfile, readSwims, todayKey, toSwim } from "@/lib/lane";
 import { parseSet } from "@/lib/swimset";
-import { swimDay, taperCompliance, weekVolumeCheck } from "@/lib/season";
+import { swimPlanned, taperCompliance, weekVolumeCheck } from "@/lib/season";
+import { itemsOn } from "@/lib/gymweek";
 import { addDays } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
@@ -18,9 +19,12 @@ export async function GET(req: Request) {
   const today = todayKey();
   const to = DAY.test(u.get("to") ?? "") ? u.get("to")! : today;
   const from = DAY.test(u.get("from") ?? "") ? u.get("from")! : addDays(to, -48);
-  const [swims, meets, wrow] = await Promise.all([
+  const [swims, meets, weeks, blocks, p, wrow] = await Promise.all([
     readSwims(who.id, from, to),
     readMeets(who.id),
+    readOverrides(who.id),
+    readBlocks(who.id),
+    readProfile(who.id),
     sql`select weight_kg from weigh_ins where user_id=${who.id} and weight_kg is not null order by day desc limit 1`,
   ]);
   const daily = new Map<string, number>();
@@ -29,10 +33,12 @@ export async function GET(req: Request) {
   return NextResponse.json({
     today,
     weightKg: Number((wrow as any[])[0]?.weight_kg) || 75,
-    phase: swimDay(today, meets),
+    phase: swimPlanned(today, meets, { weeks, blocks, taper: p.gymTaper }),
+    /** The timetable for the week on screen: what each day's swim is meant to be. */
+    planned: Object.fromEntries(Array.from({ length: 7 }, (_, i) => addDays(today, i - 6)).map((d) => [d, (itemsOn(d, blocks) ?? []).filter((x) => x.type === "swim").map((x) => ({ half: x.half, label: x.label }))])),
     swims,
-    compliance: taperCompliance(days, meets).filter((r) => r.status !== "n/a"),
-    weeks: weekVolumeCheck(days, meets),
+    compliance: taperCompliance(days, meets, undefined, { weeks, blocks, taper: p.gymTaper }).filter((r) => r.status !== "n/a"),
+    weeks: weekVolumeCheck(days, meets, undefined, { weeks, blocks, taper: p.gymTaper }),
   });
 }
 

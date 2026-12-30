@@ -55,6 +55,8 @@ const AREAS: Record<string, { key: string; stops: Stop[] }> = {
     stops: [
       { at: ".tour-season-tabs", title: "Meets and times", text: "Add your meets under Meets, and your PBs and targets under Times.", c: ICE },
       { at: '[data-tour="season-week"]', title: "Your calendar", text: "Each row is a week. The colours show when to train as normal, ease off and race.", c: ICE },
+      { at: '[data-tour="season-week"]', title: "Change any week", text: "Tap one to put in your coach's sets, reps, weights and swimming. Yours replaces what was worked out.", c: ICE },
+      { at: '[data-tour="season-blocks"]', title: "Your timetable", text: "Add which days you swim and lift. Your food and your next gym session then follow it.", c: ICE },
     ],
   },
   "/meals": {

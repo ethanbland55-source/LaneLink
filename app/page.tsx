@@ -571,7 +571,7 @@ function SessionRow({ type, at, t, i }: { type: "swim" | "gym"; at: string | nul
               : t.gym.none && !t.gymToday
                 ? "Set up your plan"
                 : t.gym.mode === "off"
-                ? t.gym.name != null ? "No gym" : "Off — meet week"
+                ? "No gym"
                 : t.gymToday
                   ? t.gymToday.endedAt
                     ? "Done"

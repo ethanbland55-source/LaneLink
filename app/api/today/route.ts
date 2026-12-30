@@ -42,7 +42,7 @@ export async function PUT(req: Request) {
     sessions = (b.sessions as any[]).flatMap((s): StoredSession[] => {
       const at = typeof s?.at === "string" && TIME.test(s.at) ? s.at : null;
       if (s?.type === "swim") return [{ type: "swim", slot: s.slot === "am" ? "am" : "pm", at }];
-      if (s?.type === "gym") return [{ type: "gym", at }];
+      if (s?.type === "gym") return [{ type: "gym", ...(s.slot === "am" || s.slot === "pm" ? { slot: s.slot } : {}), at }];
       return [];
     });
   }

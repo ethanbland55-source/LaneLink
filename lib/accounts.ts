@@ -237,6 +237,7 @@ export async function deleteAccount(
   await ran(await sql`delete from pantry where user_id = ${userId} returning 1`);
   await ran(await sql`delete from shop_checks where user_id = ${userId} returning 1`);
   await ran(await sql`delete from meals where user_id = ${userId} returning 1`);
+  await ran(await sql`delete from training_blocks where user_id = ${userId} returning 1`);
   await ran(await sql`delete from day_types where user_id = ${userId} returning 1`);
   await ran(await sql`delete from profile where id = ${userId} returning 1`);
   await ran(await sql`delete from users where id = ${userId} returning 1`);

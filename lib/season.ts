@@ -47,6 +47,7 @@
  */
 
 import { addDays, daysBetween, eachDay, weekStart } from "@/lib/dates";
+import { itemsOn, type Block, type TaperWeek, type WeekPlan } from "@/lib/gymweek";
 
 export type Priority = "A" | "B" | "C"; // A = taper for it, B = train through (no taper unless fullSend), C = practice meet
 export type Meet = {
@@ -192,8 +193,36 @@ export function swimDay(day: string, meets: Meet[]): SwimDay {
   };
 }
 
-export function swimRange(from: string, to: string, meets: Meet[]): SwimDay[] {
-  return eachDay(from, to).map((d) => swimDay(d, meets));
+type OwnTaper = { on: boolean; weeks?: TaperWeek[] | null };
+/** The week of a taper set up by hand that this day falls in, for the next meet it's for. */
+export function taperWeekOn(day: string, meets: Meet[], taper?: OwnTaper): TaperWeek | null {
+  if (!taper?.on || !taper.weeks?.length) return null;
+  const next = nextTaperMeet(day, meets);
+  return next ? taper.weeks[daysBetween(weekStart(day), weekStart(next.start)) / 7] ?? null : null;
+}
+
+/** What's been written on the calendar by hand, and the taper if that was too. */
+export type Written = { weeks: { weekStart: string; plan?: WeekPlan | null }[]; blocks: Block[]; taper?: OwnTaper };
+
+/**
+ * The day with anything written by hand on top. The rules above are where a taper
+ * starts; a week given its own swimming volume, or a timetable with a swim on a day
+ * they'd leave empty, wins. Race days never change.
+ */
+export function swimPlanned(day: string, meets: Meet[], w: Written): SwimDay {
+  const sd = swimDay(day, meets);
+  if (sd.phase === "meet") return sd;
+  const swims = itemsOn(day, w.blocks)?.some((x) => x.type === "swim") ?? false;
+  const volume = w.weeks.find((x) => weekStart(x.weekStart) === weekStart(day))?.plan?.volume ?? taperWeekOn(day, meets, w.taper)?.volume;
+  const resting = sd.phase === "rest" && !swims;
+  if (volume == null) return sd.phase === "rest" && swims ? { ...sd, phase: "taper50", volumePct: VOLUME_TAPER50, label: `Taper · ${VOLUME_TAPER50}% volume`, reason: "On your timetable." } : sd;
+  if (resting) return sd;
+  const phase: SwimPhase = volume >= 100 ? "build" : volume > 60 ? "taper75" : volume > 0 ? "taper50" : "rest";
+  return { ...sd, phase, volumePct: volume, label: volume >= 100 ? "Build · full volume" : volume ? `${sd.phase === "build" ? "Easier week" : "Taper"} · ${volume}% volume` : "No swim this week", reason: "Set by you." };
+}
+
+export function swimRange(from: string, to: string, meets: Meet[], w: Written = { weeks: [], blocks: [] }): SwimDay[] {
+  return eachDay(from, to).map((d) => swimPlanned(d, meets, w));
 }
 
 // ---- compliance --------------------------------------------------------
@@ -208,12 +237,12 @@ export type ComplianceRow = {
 };
 
 /** Mean metres of build days with swimming in the 21 days before `anchor`; null if there are none. */
-function baselineBefore(anchor: string, metresByDay: Map<string, number>, meets: Meet[]): number | null {
+function baselineBefore(anchor: string, metresByDay: Map<string, number>, meets: Meet[], w: Written): number | null {
   let sum = 0;
   let n = 0;
   for (const d of eachDay(addDays(anchor, -BASELINE_WINDOW_DAYS), addDays(anchor, -1))) {
     const m = metresByDay.get(d) ?? 0;
-    if (m > 0 && swimDay(d, meets).phase === "build") {
+    if (m > 0 && swimPlanned(d, meets, w).phase === "build") {
       sum += m;
       n++;
     }
@@ -230,25 +259,27 @@ function metresMap(days: { day: string; metres: number }[]): Map<string, number>
 /** Baseline anchor for a day: `baselineFrom` if given, else the start of the taper that day belongs to. */
 function anchorFor(sd: SwimDay, baselineFrom?: string): string | null {
   if (baselineFrom) return baselineFrom;
-  return sd.meet ? taperStartDay(sd.meet) : null;
+  // An easier week with no meet behind it is measured against the weeks before it.
+  return sd.meet ? taperStartDay(sd.meet) : sd.volumePct < VOLUME_BUILD ? weekStart(sd.day) : null;
 }
 
 export function taperCompliance(
   days: { day: string; metres: number }[],
   meets: Meet[],
   baselineFrom?: string,
+  w: Written = { weeks: [], blocks: [] },
 ): ComplianceRow[] {
   const by = metresMap(days);
   const cache = new Map<string, number | null>();
   const sorted = [...new Set(days.map((d) => d.day))].sort();
   return sorted.map((day) => {
-    const sd = swimDay(day, meets);
+    const sd = swimPlanned(day, meets, w);
     const actual = by.get(day) ?? 0;
     const row = (target: number | null, status: ComplianceStatus): ComplianceRow => ({ day, phase: sd.phase, target, actual, status });
     if (sd.phase !== "taper75" && sd.phase !== "taper50" && sd.phase !== "rest") return row(null, "n/a");
     const anchor = anchorFor(sd, baselineFrom);
     if (!anchor) return row(null, "n/a");
-    if (!cache.has(anchor)) cache.set(anchor, baselineBefore(anchor, by, meets));
+    if (!cache.has(anchor)) cache.set(anchor, baselineBefore(anchor, by, meets, w));
     const base = cache.get(anchor) ?? null;
     if (sd.phase === "rest") return row(0, actual > 0 ? "rest-broken" : "ok");
     if (base === null) return row(null, "n/a");
@@ -281,6 +312,7 @@ export function weekVolumeCheck(
   days: { day: string; metres: number }[],
   meets: Meet[],
   baselineFrom?: string,
+  w: Written = { weeks: [], blocks: [] },
 ): WeekVolumeRow[] {
   if (!days.length) return [];
   const by = metresMap(days);
@@ -289,11 +321,11 @@ export function weekVolumeCheck(
   const last = weekStart(keys[keys.length - 1]);
   const out: WeekVolumeRow[] = [];
   for (let ws = first; ws <= last; ws = addDays(ws, 7)) {
-    const wd = eachDay(ws, addDays(ws, 6)).map((d) => swimDay(d, meets));
+    const wd = eachDay(ws, addDays(ws, 6)).map((d) => swimPlanned(d, meets, w));
     const tapered = wd.find((s) => s.phase === "taper75" || s.phase === "taper50" || s.phase === "rest");
     if (!tapered) continue;
     const anchor = anchorFor(tapered, baselineFrom);
-    const base = anchor ? baselineBefore(anchor, by, meets) : null;
+    const base = anchor ? baselineBefore(anchor, by, meets, w) : null;
     let actual = 0;
     let target = 0;
     let restBroken = false;
