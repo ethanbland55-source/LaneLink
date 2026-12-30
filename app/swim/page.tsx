@@ -60,14 +60,14 @@ export default function Swim() {
         eyebrow={d.phase.phase === "build" ? fmtDay(day, { weekday: "long", day: "numeric", month: "short" }) : d.phase.label}
         title="Swim"
         right={
-          <button className="btn btn-hot btn-icon mb-1" aria-label="Add a set" onClick={() => setEdit({ day, slot: new Date().getHours() < 12 ? "am" : "pm", raw: "" })}>
+          <button data-tour="swim-add" className="btn btn-hot btn-icon mb-1" aria-label="Add a set" onClick={() => setEdit({ day, slot: new Date().getHours() < 12 ? "am" : "pm", raw: "" })}>
             <IconPlus />
           </button>
         }
       />
 
       {/* Week of water */}
-      <section className="rise rise-1 panel p-4">
+      <section data-tour="swim-week" className="rise rise-1 panel p-4">
         <div className="flex items-baseline justify-between">
           <span className="eyebrow">7 days</span>
           <span className="display num text-xl">

@@ -63,7 +63,7 @@ export default function Meals() {
       <Hero back="/" eyebrow="Fuel · library" title="Meals" />
       <div className="rise rise-1 flex items-center gap-3">
         <Segmented
-          className="flex-1"
+          className="tour-meal-tabs flex-1"
           options={[
             { value: "meals", label: `Meals · ${lib.recipes.length}` },
             { value: "foods", label: `Foods · ${lib.foods.length}` },
@@ -73,6 +73,7 @@ export default function Meals() {
           onChange={setTab}
         />
         <button
+          data-tour="meal-add"
           className="btn btn-hot btn-icon"
           aria-label={tab === "meals" ? "New meal" : tab === "foods" ? "New food" : "New supplement"}
           onClick={() =>

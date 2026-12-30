@@ -7,6 +7,7 @@ import "./ui/net";
 import { Lock } from "./lock";
 import { Fresh } from "./fresh";
 import { Sync } from "./sync";
+import { AreaTour, forgetShown } from "./ui/tour";
 import { IconCalendar, IconFuel, IconGym, IconSwim, IconUser } from "./ui/icons";
 
 export type Area = "nutrition" | "swim" | "gym" | "season" | "setup";
@@ -37,6 +38,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     document.body.dataset.area = area;
   }, [area]);
+  // Whoever signs in next might be somebody else.
+  useEffect(() => {
+    if (path === "/login" || path === "/unlock") forgetShown();
+  }, [path]);
 
   if (path === "/login" || path === "/unlock") {
     return (
@@ -62,6 +67,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <Fresh />
       <Lock />
       <Sync />
+      <AreaTour />
       <div className="corner fixed right-3 z-30 flex gap-2 safe-t" style={{ top: 0 }}>
         <Link
           href="/season"

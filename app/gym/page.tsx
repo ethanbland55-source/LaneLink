@@ -96,13 +96,13 @@ export default function Gym() {
             </div>
             {s.mode === "taper" && !s.custom && <span className="chip" data-on="true">Taper · 2×3 @80%</span>}
             {s.custom && (
-              <Link href="/gym/plan" className="btn btn-sm shrink-0">
+              <Link href="/gym/plan" data-tour="gym-edit" className="btn btn-sm shrink-0">
                 Edit plan
               </Link>
             )}
           </div>
 
-          <div className="mt-3 flex flex-wrap gap-1.5">
+          <div data-tour="gym-pick" className="mt-3 flex flex-wrap gap-1.5">
             {(s.sessions ?? ["S1", "S2", "S3"].map((id) => ({ id, name: id }))).map(({ id: x, name }) => (
               <button
                 key={x}
@@ -120,7 +120,7 @@ export default function Gym() {
 
           {s.recovery && <p className="mt-3 text-[0.8rem] font-semibold text-[var(--color-warn)]">{s.recovery}</p>}
 
-          <ul className="mt-4 divide-y divide-white/5">
+          <ul data-tour="gym-next" className="mt-4 divide-y divide-white/5">
             {s.exercises.map((e) => (
               <li key={e.exerciseId} className="flex items-center justify-between gap-3 py-2.5">
                 <span className="min-w-0">
@@ -139,6 +139,7 @@ export default function Gym() {
           </ul>
 
           <button
+            data-tour="gym-start"
             className="btn btn-hot mt-5 h-16 w-full text-lg"
             disabled={busy}
             onClick={() => post({ action: "start", session: pick ?? s.session })}

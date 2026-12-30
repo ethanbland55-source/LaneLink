@@ -12,8 +12,11 @@ export async function GET() {
   const who = await requireUser();
   if ("res" in who) return who.res;
   const [p, tokens] = await Promise.all([readProfile(who.id), listApiTokens(who.id)]);
-  return NextResponse.json({ profile: p, tokens });
+  return NextResponse.json({ profile: p, tokens, owner: isOwner(who.id) });
 }
+
+/** The first-time prompts, each shown once. */
+const PROMPTS = ["tour", "hidden", "noGym", "swim", "gym", "plan", "season", "meals", "body"];
 
 export async function PUT(req: Request) {
   await ensureSchema();
@@ -49,7 +52,7 @@ export async function PUT(req: Request) {
 
   if (b.setup === true && !isOwner(id)) await sql`update profile set setup_done=true where id=${id}`;
   if (b.guide && typeof b.guide === "object") {
-    const g = Object.fromEntries(["tour", "hidden", "noGym"].filter((k) => typeof b.guide[k] === "boolean").map((k) => [k, b.guide[k]]));
+    const g = Object.fromEntries(PROMPTS.filter((k) => typeof b.guide[k] === "boolean").map((k) => [k, b.guide[k]]));
     await sql`update profile set guide = guide || ${JSON.stringify(g)}::jsonb where id=${id}`;
   }
 

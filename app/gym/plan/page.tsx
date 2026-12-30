@@ -102,7 +102,7 @@ export default function GymPlanPage() {
       <Hero back="/gym" eyebrow="Gym" title="Plan" />
 
       {d.sessions.length === 0 ? (
-        <section className="rise rise-1 space-y-2.5">
+        <section data-tour="plan-new" className="rise rise-1 space-y-2.5">
           <p className="text-sm text-[var(--color-mut)]">Start from one of these and change anything, or write your own.</p>
           {STARTS.map((s) => (
             <button key={s.name} className="panel press flex w-full items-center justify-between p-4 text-left" disabled={busy} onClick={() => put(s.make())}>
@@ -118,7 +118,7 @@ export default function GymPlanPage() {
           </button>
         </section>
       ) : (
-        <section className="rise rise-1 space-y-2.5">
+        <section data-tour="plan-sessions" className="rise rise-1 space-y-2.5">
           <p className="text-sm text-[var(--color-mut)]">You do these in order, on whatever days you train.</p>
           {d.sessions.map((s, i) => (
             <div key={s.id} className="panel flex items-center">
@@ -351,7 +351,7 @@ function TaperCard({ t: init, busy, onSave }: { t: Taper; busy: boolean; onSave:
   const changed = JSON.stringify(t) !== JSON.stringify(init);
   const save = async (x: Taper) => setErr((await onSave(x)) ?? "");
   return (
-    <section className="rise rise-2 panel space-y-4 p-4">
+    <section data-tour="plan-taper" className="rise rise-2 panel space-y-4 p-4">
       <div className="flex items-center justify-between gap-3">
         <div>
           <div className="text-base font-extrabold wide">Ease off before a meet</div>

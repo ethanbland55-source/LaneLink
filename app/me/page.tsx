@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { forgetShown } from "../ui/tour";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Hero, Segmented, Spinner, fmtDay } from "../ui/bits";
@@ -84,7 +85,7 @@ export default function Me() {
             </span>
             <IconChevron className="text-[var(--color-mut)]" />
           </Link>
-          <button className="rise panel press flex w-full items-center justify-between p-4 text-left" onClick={async () => (await save({ guide: { tour: false, hidden: false } }), router.push("/"))}>
+          <button className="rise panel press flex w-full items-center justify-between p-4 text-left" onClick={async () => (await save({ guide: { tour: false, hidden: false, swim: false, gym: false, plan: false, season: false, meals: false, body: false } }), forgetShown(), router.push("/"))}>
             <span className="text-sm font-extrabold">Show me round again</span>
             <IconChevron className="text-[var(--color-mut)]" />
           </button>

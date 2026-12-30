@@ -52,7 +52,7 @@ export type LaneProfile = {
   gymTaper: GymTaper;
   /** False until they've said who they are: the plan would be for somebody else. */
   setupDone: boolean;
-  guide: { tour?: boolean; hidden?: boolean; noGym?: boolean };
+  guide: { tour?: boolean; hidden?: boolean; noGym?: boolean; [area: string]: boolean | undefined };
 };
 
 /** Under 18: always fully fuelled, never cut. The owner's account is as he set it. */

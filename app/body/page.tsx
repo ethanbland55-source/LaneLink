@@ -47,7 +47,7 @@ export default function Body() {
         eyebrow="Fuel · body"
         title="Body"
         right={
-          <button className="btn btn-hot btn-icon mb-1" aria-label="Log a weigh-in" onClick={() => setLog(sorted.find((r) => r.day === today) ?? { day: today, at_time: nowTime })}>
+          <button data-tour="body-add" className="btn btn-hot btn-icon mb-1" aria-label="Log a weigh-in" onClick={() => setLog(sorted.find((r) => r.day === today) ?? { day: today, at_time: nowTime })}>
             <IconPlus />
           </button>
         }
@@ -69,7 +69,7 @@ export default function Body() {
         />
       </section>
 
-      <section className="rise rise-2 panel p-4">
+      <section data-tour="body-chart" className="rise rise-2 panel p-4">
         <div className="eyebrow mb-2">Weight · 90 days</div>
         <Chart rows={weights.slice(-90)} />
       </section>

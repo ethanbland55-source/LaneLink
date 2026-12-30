@@ -87,7 +87,7 @@ export default function SeasonPage() {
       )}
 
       <Segmented
-        className="rise rise-2"
+        className="tour-season-tabs rise rise-2"
         options={[
           { value: "plan", label: "Plan" },
           { value: "meets", label: `Meets · ${d.meets.length}` },
@@ -114,6 +114,7 @@ export default function SeasonPage() {
             return (
               <button
                 key={w.weekStart}
+                data-tour={isNow ? "season-week" : undefined}
                 onClick={() => setWeek(w)}
                 className="press panel flex w-full items-center gap-3 p-3 text-left"
                 style={isNow ? { borderColor: "color-mix(in oklab, var(--a2) 60%, transparent)", boxShadow: "0 0 24px -8px var(--a2)" } : {}}
