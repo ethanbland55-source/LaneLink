@@ -15,6 +15,8 @@ type Ex = {
   sets: number;
   reps: number;
   perSide: boolean;
+  /** The reps are metres. */
+  metres?: boolean;
   holdSec: [number, number] | null;
   loadPct: number;
   rest: RestWindow;
@@ -44,7 +46,8 @@ type State = {
 };
 
 const KIND_TAG: Record<Ex["kind"], string> = { strength: "Strength", power: "Power", plyo: "Power", core: "Core" };
-const setsOf = (e: Ex) => e.setsText ?? `${e.sets} × ${e.reps}`;
+const setsOf = (e: Ex) => e.setsText ?? `${e.sets} × ${e.reps}${e.metres ? " m" : ""}`;
+const sideOf = (e: Ex) => (e.metres ? "arm" : "side");
 const kgOf = (e: Ex) => (e.targets ? [...new Set(e.targets.flatMap((t) => (t.kg ? [t.kg] : [])))].join(" / ") : e.suggest.weightKg);
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
@@ -137,7 +140,7 @@ export default function Gym() {
                 <span className="num shrink-0 text-right">
                   <span className="block text-sm font-extrabold">
                     {setsOf(e)}
-                    {e.perSide ? "/side" : ""}
+                    {e.perSide ? `/${sideOf(e)}` : ""}
                   </span>
                   {kgOf(e) ? <span className="text-[0.75rem] font-bold" style={{ color: "var(--a1)" }}>{kgOf(e)} kg</span> : null}
                 </span>
@@ -337,7 +340,7 @@ function ExerciseCard({ e, i, onLog, onUnlog }: { e: Ex; i: number; onLog: (e: E
           <div className="text-[1.05rem] font-extrabold wide">{e.name}</div>
           <div className="text-[0.72rem] font-bold text-[var(--color-mut)]">
             {setsOf(e)}
-            {e.perSide ? " per side" : ""}
+            {e.perSide ? ` per ${sideOf(e)}` : ""}
             {e.holdSec ? ` · hold ${e.holdSec[0]}–${e.holdSec[1]} s` : ""} · rest {fmt(e.rest.min)}–{fmt(e.rest.max)}
           </div>
         </div>
@@ -347,7 +350,7 @@ function ExerciseCard({ e, i, onLog, onUnlog }: { e: Ex; i: number; onLog: (e: E
         <div className="grid grid-cols-[1.6rem_1fr_6.6rem_3rem] gap-2 text-center text-[0.62rem] font-bold uppercase tracking-wider text-[var(--color-dim)]">
           <span />
           <span>{e.loaded ? "kg" : "+ kg"}</span>
-          <span>{e.perSide ? "reps / side" : "reps"}</span>
+          <span>{e.metres ? "metres" : "reps"}{e.perSide ? ` / ${sideOf(e)}` : ""}</span>
           <span />
         </div>
         {Array.from({ length: e.sets }, (_, k) => k + 1).map((n) => (
@@ -406,7 +409,7 @@ function SetRow({ e, n, onLog, onUnlog }: { e: Ex; n: number; onLog: (e: Ex, n: 
       <div className="grid grid-cols-[1.6rem_1fr_6.6rem_3rem] items-center gap-2">
         <span className="display num text-center text-[var(--color-dim)]">{n}</span>
         <Stepper value={w} onChange={setW} step={e.step ?? (e.loaded ? 2.5 : 1.25)} unit={e.loaded ? "kg" : "BW"} />
-        <Stepper value={r} onChange={setR} step={1} unit="reps" />
+        <Stepper value={r} onChange={setR} step={e.metres ? 5 : 1} unit={e.metres ? "m" : "reps"} />
         <button
           className="grid h-12 w-12 place-items-center rounded-2xl transition"
           disabled={saving}
@@ -426,7 +429,7 @@ function SetRow({ e, n, onLog, onUnlog }: { e: Ex; n: number; onLog: (e: Ex, n: 
         <div className="num ml-[2.1rem] mt-0.5 text-[0.7rem] font-semibold text-white/30">
           {target?.tag && <span style={{ color: "var(--a1)" }}>{target.tag}</span>}
           {target?.tag && prev ? " · " : ""}
-          {prev ? `last: ${prev.weightKg != null ? `${prev.weightKg} kg × ` : ""}${prev.reps}` : ""}
+          {prev ? `last: ${prev.weightKg != null ? `${prev.weightKg} kg × ` : ""}${prev.reps}${e.metres ? " m" : ""}` : ""}
         </div>
       )}
     </div>

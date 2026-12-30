@@ -1,7 +1,7 @@
 /** Run: npx tsx bench/gymweek.ts */
 import { bestMax, blockOn, cleanBlock, cleanWeek, isLight, itemsOn, liftsBody, partsText, setTargets, timetabled, type Block, type Part } from "../lib/gymweek";
-import { gymDay, gymWeek, OWNER_PLAN, type GymCtx } from "../lib/gymplan";
-import { cleanPlan, cleanTaper, customDay, customWeek, DEFAULT_TAPER, type CustomCtx } from "../lib/gymcustom";
+import { gymDay, gymWeek, OWNER_PLAN, suggestLoad, type GymCtx } from "../lib/gymplan";
+import { carryLoad, cleanPlan, cleanTaper, customDay, customWeek, DEFAULT_TAPER, type CustomCtx } from "../lib/gymcustom";
 import { swimPlanned, weekVolumeCheck, type Meet } from "../lib/season";
 
 let fails = 0, n = 0;
@@ -51,6 +51,17 @@ eq("its swimming", ["2027-03-22", "2027-03-29"].map((x) => swimPlanned(x, [A], {
 eq("the same for a plan of their own", customWeek("2027-04-05", { plan: OWNER_PLAN, taper: tw.taper, meets: [A], overrides: [] }).mode, "off");
 eq("a full send gets it too", gymDay("2027-03-16", { ...T, meets: [A, late] }, "S1").mode, "off");
 eq("bad taper week refused", "error" in cleanTaper({ from: 12, stop: 5, sets: 2, pct: 80, weeks: [{ strength: [{ sets: 2 }] }] }), true);
+
+// a starting weight typed for one of his own
+const typed = { ...OWNER_PLAN.sessions[2].exercises[5], startKg: 30 }, rxT = gymDay("2026-12-30", { ...ctx, overrides: [] }, "S3").prescription[5];
+eq("starting weight is used until there's history", [{ e: typed, h: [] }, { e: { ...typed, startKg: null }, h: [] }].map((x) => suggestLoad(x.h, rxT, { ...gymWeek("2026-12-30", ctx), mode: "build" }, { e: x.e, track: "power", pct: 80 }).weightKg), [30, null]);
+
+// a carry: 10, 15, 20 m a week apart, whatever the week's reps are
+const carry = { ...OWNER_PLAN.sessions[2].exercises[5], id: "s3-carry", metres: true, coreReps: [10, 15, 20] as [number, number, number] };
+const C3: GymCtx = { ...ctx, overrides: ["2027-01-04", "2027-01-11"].map((weekStart) => ({ weekStart, powerReps: 5 as const })), waveAnchor: "2026-12-14", plan: { sessions: OWNER_PLAN.sessions.map((s) => (s.id === "S3" ? { ...s, exercises: [carry] } : s)) } };
+eq("carry goes 10, 15, 20 and round again", ["2026-12-14", "2026-12-21", "2026-12-28", "2027-01-04", "2027-01-11"].map((x) => gymDay(x, C3, "S3").prescription[0].reps), [10, 15, 20, 10, 15]);
+const did = (reps: number, sets = 3) => [{ day: "2026-12-26", weightKg: 30, reps, sets }];
+eq("same weight further, heavier when it drops back", [carryLoad(did(10), 20, 3, 2.5), carryLoad(did(20), 20, 3, 2.5), carryLoad(did(20), 10, 3, 2.5), carryLoad(did(20, 2), 10, 3, 2.5)].map((x) => x!.weightKg), [30, 30, 32.5, 30]);
 
 // weights
 eq("max from the best recent set", Math.round(bestMax([{ day: "2027-01-01", weightKg: 100, reps: 3 }, { day: "2027-01-05", weightKg: 200, reps: 3, taper: true }], "2027-01-10")!), 117);

@@ -42,6 +42,8 @@ export type PlanExercise = {
   /** The owner's core lifts: reps that move with the week. */
   coreReps?: [number, number, number];
   holdSec?: [number, number] | null;
+  /** A carry: the reps are metres. */
+  metres?: boolean;
 };
 export type PlanSession = {
   id: string; name: string; cycle: Cycle; exercises: PlanExercise[];
@@ -158,7 +160,7 @@ export function nextCustom(plan: GymPlan, history: { day: string; session: strin
 
 export type CustomRx = {
   exerciseId: string; name: string; kind: ExerciseKind; sets: number; reps: number; perSide: boolean;
-  holdSec: null; loadPct: number; rest: RestWindow; cue: string;
+  holdSec: null; loadPct: number; rest: RestWindow; cue: string; metres?: boolean;
   /** This week's own sets, when it was written by hand. */
   parts?: Part[];
 };
@@ -185,14 +187,14 @@ export function customDay(day: string, c: CustomCtx, pick?: string | null): Cust
       const reps = own ? normal : parts[parts.length - 1].reps;
       return {
         exerciseId: e.id, name: e.name, kind: e.kind, sets: !own ? totalSets(parts) : taper ? Math.min(e.sets, totalSets(parts)) : e.sets, reps, perSide: e.perSide,
-        holdSec: null, loadPct: 100, rest: restFor({ kind: e.kind, reps, taper: taper && !parts.some((p) => p.load === "rpe") }), cue: "", ...(own ? {} : { parts }),
+        holdSec: null, loadPct: 100, rest: restFor({ kind: e.kind, reps, taper: taper && !parts.some((p) => p.load === "rpe") }), cue: "", ...(own ? {} : { parts }), ...(e.metres ? { metres: true } : {}),
       };
     }
     const reps = taper && e.kind !== "core" ? (c.taper.reps ?? normal) : normal;
     const loadPct = e.kind === "core" || e.bodyweight ? 100 : taper ? c.taper.pct : e.reps == null ? at?.step.pct ?? 100 : 100;
     return {
       exerciseId: e.id, name: e.name, kind: e.kind, sets: taper ? Math.min(e.sets, c.taper.sets) : e.sets, reps, perSide: e.perSide,
-      holdSec: null, loadPct, rest: restFor({ kind: e.kind, reps, loadPct, taper }), cue: "",
+      holdSec: null, loadPct, rest: restFor({ kind: e.kind, reps, loadPct, taper }), cue: "", ...(e.metres ? { metres: true } : {}),
     };
   });
   return { day, session: s.id, name: s.name, mode, prescription, week: { label: parts ? partsText(parts) : labelFor(s, mode, at, c.taper), loadPct: taper ? c.taper.pct : at?.step.pct ?? 100, sets: taper ? c.taper.sets : null, reps: taper ? c.taper.reps : null } };
@@ -242,6 +244,15 @@ export function customWeek(day: string, c: CustomCtx): CustomWeek {
 const halfKg = (kg: number, step: number) => { const s = step > 0 && step < 2.5 ? step : 2.5; return Math.round((Math.round(kg / s) * s) * 100) / 100; };
 const epley = (reps: number) => 1 + reps / 30;
 
+/** A carry: the same weight while the distance goes up, then heavier when it drops back. */
+export function carryLoad(history: LoadEntry[], metres: number, sets: number, stepKg: number): { weightKg: number; why: string } | null {
+  const sorted = [...history].sort((a, b) => a.day.localeCompare(b.day));
+  const last = sorted.filter((h) => !h.taper).pop() ?? sorted.pop();
+  if (!last) return null;
+  const up = metres < last.reps && last.sets >= sets && !last.taper;
+  return up ? { weightKg: last.weightKg + stepKg, why: `Back to ${metres} m: +${stepKg} kg` } : { weightKg: last.weightKg, why: `Same ${last.weightKg} kg as last time` };
+}
+
 /** `day` is the workout's; history is every earlier workout that used a weight. */
 export function suggestCustom(history: LoadEntry[], e: PlanExercise, rx: CustomRx, s: PlanSession, day: string, c: CustomCtx): { weightKg: number | null; why: string } {
   const sorted = [...history].sort((a, b) => a.day.localeCompare(b.day));
@@ -255,6 +266,7 @@ export function suggestCustom(history: LoadEntry[], e: PlanExercise, rx: CustomR
     const top = Math.max(...(near.length ? near : sorted.slice(-1)).map((h) => h.weightKg));
     return { weightKg: halfKg((top * rx.loadPct) / 100, e.stepKg), why: `Taper: ${rx.loadPct}% of your recent ${top} kg` };
   }
+  if (e.metres) return carryLoad(sorted, rx.reps, rx.sets, e.stepKg)!;
   // What each past workout was asking for, from the plan as it is now.
   const past = sorted.filter((h) => !h.taper).map((h) => { const at = stepOn(s, h.day, c); return { ...h, target: normalReps(e, at?.step), pct: e.reps == null ? at?.step.pct ?? 100 : 100, round: at?.round ?? 0 }; });
   const full = past.filter((h) => h.pct === 100);
@@ -337,6 +349,7 @@ export function cleanPlan(raw: any, today: string, make: () => string, own = fal
         perSide: !!x?.perSide, bodyweight: !!x?.bodyweight, startKg: kgOf(x?.startKg, 500) || null, stepKg: kgOf(x?.stepKg, 50) ?? 2.5,
         ...(kgOf(x?.oneRm, 600) ? { oneRm: kgOf(x.oneRm, 600) } : {}),
         ...(triple(x?.coreReps, 3) ? { coreReps: x.coreReps.map(Number) as [number, number, number] } : {}),
+        ...(x?.metres ? { metres: true } : {}),
         ...(triple(x?.holdSec, 2) ? { holdSec: x.holdSec.map(Number) as [number, number] } : {}),
       });
     }

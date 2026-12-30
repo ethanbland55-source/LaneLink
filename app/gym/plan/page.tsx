@@ -13,7 +13,7 @@ type Num = number | string | null;
 type Step = { reps: Num; pct: Num };
 type Cycle = { type: "same" } | { type: "cycle"; weeks: Step[]; now?: number; anchor?: string } | { type: "build"; weeksEach: Num; steps: Step[] };
 type Kind = "strength" | "power" | "plyo" | "core";
-type Ex = { id?: string; name: string; kind: Kind; sets: Num; reps: Num; perSide: boolean; bodyweight: boolean; startKg: Num; stepKg: Num; oneRm?: Num; coreReps?: number[]; holdSec?: number[] | null };
+type Ex = { id?: string; name: string; kind: Kind; sets: Num; reps: Num; perSide: boolean; bodyweight: boolean; startKg: Num; stepKg: Num; oneRm?: Num; coreReps?: number[]; holdSec?: number[] | null; metres?: boolean };
 type Sess = { id?: string; name: string; cycle: Cycle; exercises: Ex[]; track?: Track; trackFrom?: string };
 type Data = { own: boolean; maxes: Record<string, number>; sessions: Sess[]; taper: GymTaper; meet: { name: string; start: string } | null };
 
@@ -238,7 +238,7 @@ function SessionForm({ s: init, own, maxes, err, busy, onSave, onDelete }: { s: 
                 <button className="flex min-w-0 flex-1 items-center gap-2 p-3 text-left" aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}>
                   <span className="min-w-0 flex-1 truncate font-bold">{e.name || "No name"}</span>
                   <span className="num shrink-0 text-[0.8rem] font-bold text-[var(--color-mut)]">
-                    {e.sets || "?"} × {e.reps ?? blank}
+                    {e.sets || "?"} × {e.reps ?? (e.metres && e.coreReps ? e.coreReps.join("/") : blank)}{e.metres ? " m" : ""}
                     {e.startKg ? ` · ${e.startKg} kg` : ""}
                   </span>
                   <IconChevron dir={open === i ? "up" : "down"} size={14} className="shrink-0 text-[var(--color-mut)]" />
@@ -250,7 +250,7 @@ function SessionForm({ s: init, own, maxes, err, busy, onSave, onDelete }: { s: 
                   <Segmented options={KINDS} value={e.kind} onChange={(kind) => setEx(i, { kind })} />
                   <div className="grid grid-cols-2 gap-2">
                     <NumField label="Sets" value={e.sets} onChange={(sets) => setEx(i, { sets })} />
-                    <NumField label={cycling ? `Reps (blank = ${blank})` : "Reps"} value={e.reps} placeholder={cycling ? (own ? "Week" : "Cycle") : ""} onChange={(reps) => setEx(i, { reps })} />
+                    <NumField label={e.metres ? "Metres" : cycling ? `Reps (blank = ${blank})` : "Reps"} value={e.reps} placeholder={e.metres && e.coreReps ? e.coreReps.join(", ") : cycling ? (own ? "Week" : "Cycle") : ""} onChange={(reps) => setEx(i, { reps })} />
                     <NumField label={e.bodyweight ? "Added weight (kg)" : "Starting weight (kg)"} decimal value={e.startKg} onChange={(startKg) => setEx(i, { startKg })} />
                     <NumField label="Goes up by (kg)" decimal value={e.stepKg} onChange={(stepKg) => setEx(i, { stepKg })} />
                     {e.kind !== "core" && (
@@ -260,6 +260,7 @@ function SessionForm({ s: init, own, maxes, err, busy, onSave, onDelete }: { s: 
                   <div className="flex flex-wrap gap-2">
                     <button className="chip" data-on={e.bodyweight} aria-pressed={e.bodyweight} onClick={() => setEx(i, { bodyweight: !e.bodyweight })}>Bodyweight</button>
                     <button className="chip" data-on={e.perSide} aria-pressed={e.perSide} onClick={() => setEx(i, { perSide: !e.perSide })}>Each side</button>
+                    <button className="chip" data-on={!!e.metres} aria-pressed={!!e.metres} onClick={() => setEx(i, { metres: !e.metres })}>Distance</button>
                   </div>
                   <div className="flex gap-2">
                     <button

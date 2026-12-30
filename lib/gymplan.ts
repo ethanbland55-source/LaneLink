@@ -47,7 +47,7 @@ import { addDays, daysBetween, weekStart } from "@/lib/dates";
 import { taperEligible, taperWeekOn, type Meet } from "@/lib/season";
 import { restFor, type RestWindow } from "@/lib/rest";
 
-import { taperFrom, trackOn, written, writtenModes, type GymPlan, type GymTaper, type PlanExercise, type PlanSession } from "@/lib/gymcustom";
+import { carryLoad, taperFrom, trackOn, written, writtenModes, type GymPlan, type GymTaper, type PlanExercise, type PlanSession } from "@/lib/gymcustom";
 import { isLight, totalSets, type Part, type Track, type WeekPlan } from "@/lib/gymweek";
 
 /** S1, S2, S3, and any he adds. */
@@ -325,6 +325,8 @@ export type Prescription = {
   loadPct: number;
   rest: RestWindow;
   cue: string;
+  /** A carry: the reps are metres. */
+  metres?: boolean;
   /** This week's own sets, when it was written by hand. */
   parts?: Part[];
 };
@@ -343,7 +345,7 @@ function cueFor(e: Pick<PlanExercise, "kind" | "holdSec" | "name">, reps: number
   return "Controlled tempo, stop 1–2 reps short of failure";
 }
 
-function prescribe(s: PlanSession, mode: GymMode, plan: { strengthReps: StrengthReps; powerReps: PowerReps }, track: Track, parts: Part[] | null, t: GymTaper): Prescription[] {
+function prescribe(s: PlanSession, mode: GymMode, plan: { strengthReps: StrengthReps; powerReps: PowerReps; wave: PowerReps }, track: Track, parts: Part[] | null, t: GymTaper): Prescription[] {
   if (mode === "off") return [];
   const taper = mode === "taper";
   return s.exercises.map((e): Prescription => {
@@ -354,12 +356,13 @@ function prescribe(s: PlanSession, mode: GymMode, plan: { strengthReps: Strength
       const reps = parts[parts.length - 1].reps, easy = taper && !parts.some((p) => p.load === "rpe");
       return {
         exerciseId: e.id, name: e.name, kind, sets: totalSets(parts), reps, perSide: e.perSide, holdSec: e.holdSec ?? null, loadPct: 100,
-        rest: restFor({ kind, reps, taper: easy }), cue: "", parts,
+        rest: restFor({ kind, reps, taper: easy }), cue: "", parts, ...(e.metres ? { metres: true } : {}),
       };
     }
     // Core that gets shorter as the week gets heavier goes with strength; core that builds goes with the power wave.
     const c = e.coreReps;
-    const idx = taper && !parts ? 0 : c && c[0] > c[2] ? strengthIdx(plan.strengthReps) : powerIdx(plan.powerReps);
+    // A distance goes up a step a week whatever the week's reps are.
+    const idx = e.metres ? (taper ? 0 : powerIdx(plan.wave)) : taper && !parts ? 0 : c && c[0] > c[2] ? strengthIdx(plan.strengthReps) : powerIdx(plan.powerReps);
     const reps = e.reps ?? (kind === "core" ? c?.[idx] ?? 10 : taper ? t.reps ?? (track === "strength" ? plan.strengthReps : plan.powerReps) : track === "strength" ? plan.strengthReps : plan.powerReps);
     const loadPct = taper && !parts && !e.bodyweight && kind !== "core" ? t.pct : 100;
     return {
@@ -367,7 +370,8 @@ function prescribe(s: PlanSession, mode: GymMode, plan: { strengthReps: Strength
       sets: !taper ? e.sets : Math.min(e.sets, parts ? totalSets(parts) : t.sets),
       reps, perSide: e.perSide, holdSec: e.holdSec ?? null, loadPct,
       rest: restFor({ kind, reps, loadPct, taper }),
-      cue: cueFor(e, reps, taper, t.pct),
+      cue: e.metres ? "" : cueFor(e, reps, taper, t.pct),
+      ...(e.metres ? { metres: true } : {}),
     };
   });
 }
@@ -390,7 +394,7 @@ export function gymDay(day: string, ctx: GymCtx, session?: SessionId): GymDay {
   const parts = written(track, day, writtenCtx(ctx));
   let mode = parts ? (isLight(parts) ? "taper" : "build") : gymMode(day, ctx.meets, taperOf(ctx)).mode;
   if (plan.override?.off) mode = "off";
-  return { day, session: s.id, name: s.name, track, mode, prescription: prescribe(s, mode, plan, track, parts, taperOf(ctx)), week: gymWeek(ws, ctx) };
+  return { day, session: s.id, name: s.name, track, mode, prescription: prescribe(s, mode, { ...plan, wave: waveAt(ws, ctx, new Map()).reps }, track, parts, taperOf(ctx)), week: gymWeek(ws, ctx) };
 }
 
 // ---- load suggestions --------------------------------------------------
@@ -415,6 +419,10 @@ export function suggestLoad(history: LoadEntry[], p: Prescription, week: GymWeek
   const e = SEED_PROGRAMME.find((x) => x.id === p.exerciseId);
   if (week.mode === "off") return { weightKg: null, why: "No gym this week" };
   if (!history.length) {
+    if (o?.e.startKg) {
+      const easy = week.mode === "taper";
+      return { weightKg: easy ? roundStep((o.e.startKg * o.pct) / 100) : o.e.startKg, why: easy ? `${o.pct}% of your starting weight` : "Your starting weight" };
+    }
     if (o ? o.e.bodyweight : e && !e.loaded) return { weightKg: null, why: "Bodyweight — add load only when the reps feel easy" };
     return { weightKg: null, why: "First time — pick a weight you could do 2 more reps with" };
   }
@@ -427,6 +435,8 @@ export function suggestLoad(history: LoadEntry[], p: Prescription, week: GymWeek
     const top = Math.max(...pool.map((h) => h.weightKg));
     return { weightKg: roundStep((top * (o?.pct ?? TAPER_LOAD_PCT)) / 100), why: `Taper: ${o?.pct ?? TAPER_LOAD_PCT}% of your heaviest recent working weight (${top} kg)` };
   }
+
+  if (p.metres) return carryLoad(sorted, p.reps, p.sets, o?.e.stepKg ?? UPPER_INCREMENT)!;
 
   let pool = sorted.filter((h) => !h.taper && h.day < week.weekStart);
   if (!pool.length) pool = sorted.filter((h) => !h.taper);
